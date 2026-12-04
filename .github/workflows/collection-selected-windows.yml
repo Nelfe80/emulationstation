@@ -17,7 +17,7 @@ jobs:
       - name: Check out the collection-selected fix
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad
+          ref: 381c7666732b4325c4567da34c6096da7189da2b
           path: source
           submodules: recursive
           persist-credentials: false
@@ -25,7 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $sourceCommit = git -C source rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $sourceCommit -ne '635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad') { throw "Unexpected source revision: $sourceCommit" }
+          if ($LASTEXITCODE -ne 0 -or $sourceCommit -ne '381c7666732b4325c4567da34c6096da7189da2b') { throw "Unexpected source revision: $sourceCommit" }
           "PR #2289 source commit: $sourceCommit" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: Check out the upstream Windows dependencies
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -83,7 +83,7 @@ jobs:
           @(
             'Experimental collection-selected test build'
             'Target: Windows x64 / MSVC Release / RETROBAT=ON'
-            'Source commit: 635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad'
+            'Source commit: 381c7666732b4325c4567da34c6096da7189da2b'
             "Build commit: $env:GITHUB_SHA"
             'Windows dependencies: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d'
             "Build: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
