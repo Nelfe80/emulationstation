@@ -17,9 +17,16 @@ jobs:
       - name: Check out the collection-selected fix
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: 635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad
           path: source
           submodules: recursive
           persist-credentials: false
+      - name: Verify the PR source revision
+        shell: pwsh
+        run: |
+          $sourceCommit = git -C source rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sourceCommit -ne '635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad') { throw "Unexpected source revision: $sourceCommit" }
+          "PR #2289 source commit: $sourceCommit" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: Check out the upstream Windows dependencies
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -62,7 +69,7 @@ jobs:
           New-Item -ItemType Directory -Force package, smoke | Out-Null
           Copy-Item $exe.FullName package/emulationstation.exe
           Copy-Item $exe.FullName smoke/emulationstation.exe
-          Copy-Item source/SCRIPTING.md, source/LICENSE.md package/
+          Copy-Item source/LICENSE.md package/
           $deps = 'batocera-emulationstation-win32-dependencies'
           Copy-Item "$deps/FreeImage/x64/*.dll", "$deps/SDL2/x64/*.dll", "$deps/SDL2_mixer/x64/*.dll", "$deps/curl/x64/bin/*.dll", "$deps/libvlc/x64/*.dll" smoke/
           Copy-Item "$deps/SDL2_mixer/x64/optional/*.dll" smoke/
@@ -76,14 +83,14 @@ jobs:
           @(
             'Experimental collection-selected test build'
             'Target: Windows x64 / MSVC Release / RETROBAT=ON'
-            'Fix commit: 4f259ed245994098bc07a3058facefe47d9ea42d'
-            'Build portability: explicit chrono and condition_variable includes for MSVC'
+            'Source commit: 635a75321ee1d2bcb4a01dd8cf1605d7f2d313ad'
             "Build commit: $env:GITHUB_SHA"
             'Windows dependencies: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d'
             "Build: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
             'Validated: AMD64 PE header and native Windows --help exit code 0'
-            'Pending: navigation with the user carousel theme'
+            'Pending for this revision: interactive navigation with the user carousel theme'
           ) | Set-Content package/BUILD-INFO.txt
+          Get-Content package/BUILD-INFO.txt | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
       - name: Upload the test executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
