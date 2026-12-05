@@ -499,6 +499,11 @@ std::vector<std::string> ViewController::getExternalSelection()
 	if (system == nullptr)
 		return {};
 
+	// Temporary/search views can share the previous state; never target a hidden list.
+	auto active = mGameListViews.find(system);
+	if (active == mGameListViews.end() || active->second.get() != view)
+		return {};
+
 	std::string collection;
 	auto manager = CollectionSystemManager::get();
 	auto bundle = manager != nullptr ? manager->getCustomCollectionsBundle() : nullptr;

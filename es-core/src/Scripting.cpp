@@ -1,4 +1,5 @@
 #include "Scripting.h"
+#include "ExternalFrontendEventJournal.h"
 #include "Log.h"
 #include "utils/Platform.h"
 #include "utils/FileSystemUtil.h"
@@ -9,7 +10,6 @@
 #include <set>
 #include <map>
 #include <mutex>
-#include <deque>
 #include <chrono>
 #include <condition_variable>
 #include <atomic>
@@ -22,20 +22,9 @@ namespace Scripting
     {
         std::atomic<bool> externalEnabled{ false };
 
-        struct EventQueue
+        ExternalFrontendEventJournal& eventQueue()
         {
-            std::mutex lock;
-            std::deque<Event> events;
-            uint64_t latest = 0;
-            Event selection;
-            Event lifecycle;
-            Event availability;
-            const std::string epoch = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
-        };
-
-        EventQueue& eventQueue()
-        {
-            static EventQueue queue;
+            static ExternalFrontendEventJournal queue(std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
             return queue;
         }
     }
@@ -57,26 +46,7 @@ namespace Scripting
 
         try
         {
-            auto& queue = eventQueue();
-            std::lock_guard<std::mutex> lock(queue.lock);
-            uint64_t sequence = queue.latest + 1;
-            Event event{ sequence, name, arguments };
-
-            if (name == "frontend-selection")
-                queue.selection = event;
-            if (name == "game-launching" || name == "game-process-starting" ||
-                name == "game-process-exited" || name == "frontend-restored")
-                queue.lifecycle = event;
-            if (name == "frontend-ready" || name == "frontend-unavailable" ||
-                name == "game-launching" || name == "game-launch-requested" ||
-                name == "sleep" || name == "screensaver-start" || name == "panel-opened")
-                queue.availability = event;
-
-            queue.events.push_back(std::move(event));
-            queue.latest = sequence;
-            if (queue.events.size() > 512)
-                queue.events.pop_front();
-            return sequence;
+            return eventQueue().publish(name, arguments);
         }
         catch (...)
         {
@@ -89,16 +59,7 @@ namespace Scripting
         if (!externalApiEnabled())
             return {};
 
-        auto& queue = eventQueue();
-        std::lock_guard<std::mutex> lock(queue.lock);
-        bool reset = epoch != queue.epoch || after > queue.latest ||
-            (!queue.events.empty() && after < queue.events.front().sequence - 1);
-        EventSnapshot result{ queue.epoch, queue.latest, reset, {}, queue.selection, queue.lifecycle, queue.availability };
-        if (!reset)
-            for (const auto& event : queue.events)
-                if (event.sequence > after)
-                    result.events.push_back(event);
-        return result;
+        return eventQueue().read(after, epoch);
     }
 
 
