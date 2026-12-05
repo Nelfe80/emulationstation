@@ -1,4 +1,5 @@
 #include "HttpApi.h"
+#include "Scripting.h"
 
 #ifdef WIN32
 #include <Windows.h>
@@ -487,9 +488,12 @@ std::string HttpApi::getCaps()
 
 	// MetaDataId::SortName is disabled in this EmulationStation 
 	writer.Key("SortName"); writer.Bool(false);
-	writer.Key("RefreshGamePresentation"); writer.Bool(true);
-	writer.Key("Events"); writer.Int(1);
-	writer.Key("NativePanels"); writer.Int(1);
+	if (Scripting::externalApiEnabled())
+	{
+		writer.Key("RefreshGamePresentation"); writer.Bool(true);
+		writer.Key("Events"); writer.Int(2);
+		writer.Key("NativePanels"); writer.Int(1);
+	}
 
 	//	:
 	// add capability info for web client 

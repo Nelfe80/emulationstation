@@ -708,7 +708,11 @@ void ViewController::launch(FileData* game, LaunchGameOptions options, Vector3f 
 	center += mCurrentView->getPosition();
 	stopAnimation(1); // make sure the fade in isn't still playing
 	mWindow->stopNotificationPopups(); // make sure we disable any existing info popup
-	Scripting::publishEvent("game-launch-requested", { game->getSourceFileData()->getPath(), game->getSourceFileData()->getSystemName() });
+	if (Scripting::externalApiEnabled())
+	{
+		mExternalLaunchTransition = true;
+		Scripting::publishEvent("game-launch-requested", { game->getSourceFileData()->getPath(), game->getSourceFileData()->getSystemName() });
+	}
 	mLockInput = true;
 
 	GuiComponent::isLaunchTransitionRunning = true;
@@ -1116,6 +1120,9 @@ void ViewController::update(int deltaTime)
 
 		playViewTransition(false); 
 	}
+
+	if (!Scripting::externalApiEnabled())
+		return;
 
 	if (mState.viewing == GAME_LIST || mState.viewing == SYSTEM_SELECT)
 	{

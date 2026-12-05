@@ -12,6 +12,7 @@
 #include <deque>
 #include <chrono>
 #include <condition_variable>
+#include <atomic>
 
 using namespace Utils::Platform;
 
@@ -19,11 +20,16 @@ namespace Scripting
 {
     namespace
     {
+        std::atomic<bool> externalEnabled{ false };
+
         struct EventQueue
         {
             std::mutex lock;
             std::deque<Event> events;
             uint64_t latest = 0;
+            Event selection;
+            Event lifecycle;
+            Event availability;
             const std::string epoch = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
         };
 
@@ -34,27 +40,64 @@ namespace Scripting
         }
     }
 
-    uint64_t publishEvent(const std::string& name, const std::vector<std::string>& arguments)
+    void setExternalApiEnabled(bool enabled)
     {
-        auto& queue = eventQueue();
-        std::lock_guard<std::mutex> lock(queue.lock);
-        uint64_t sequence = ++queue.latest;
-        queue.events.push_back({ sequence, name, arguments });
-        if (queue.events.size() > 512)
-            queue.events.pop_front();
-        return sequence;
+        externalEnabled.store(enabled);
+    }
+
+    bool externalApiEnabled()
+    {
+        return externalEnabled.load();
+    }
+
+    uint64_t publishEvent(const std::string& name, const std::vector<std::string>& arguments) noexcept
+    {
+        if (!externalApiEnabled())
+            return 0;
+
+        try
+        {
+            auto& queue = eventQueue();
+            std::lock_guard<std::mutex> lock(queue.lock);
+            uint64_t sequence = queue.latest + 1;
+            Event event{ sequence, name, arguments };
+
+            if (name == "frontend-selection")
+                queue.selection = event;
+            if (name == "game-launching" || name == "game-process-starting" ||
+                name == "game-process-exited" || name == "frontend-restored")
+                queue.lifecycle = event;
+            if (name == "frontend-ready" || name == "frontend-unavailable" ||
+                name == "game-launching" || name == "game-launch-requested" ||
+                name == "sleep" || name == "screensaver-start" || name == "panel-opened")
+                queue.availability = event;
+
+            queue.events.push_back(std::move(event));
+            queue.latest = sequence;
+            if (queue.events.size() > 512)
+                queue.events.pop_front();
+            return sequence;
+        }
+        catch (...)
+        {
+            return 0;
+        }
     }
 
     EventSnapshot getEvents(uint64_t after, const std::string& epoch)
     {
+        if (!externalApiEnabled())
+            return {};
+
         auto& queue = eventQueue();
         std::lock_guard<std::mutex> lock(queue.lock);
-        bool reset = (!epoch.empty() && epoch != queue.epoch) || after > queue.latest ||
+        bool reset = epoch != queue.epoch || after > queue.latest ||
             (!queue.events.empty() && after < queue.events.front().sequence - 1);
-        EventSnapshot result{ queue.epoch, queue.latest, reset, {} };
-        for (const auto& event : queue.events)
-            if (reset || event.sequence > after)
-                result.events.push_back(event);
+        EventSnapshot result{ queue.epoch, queue.latest, reset, {}, queue.selection, queue.lifecycle, queue.availability };
+        if (!reset)
+            for (const auto& event : queue.events)
+                if (event.sequence > after)
+                    result.events.push_back(event);
         return result;
     }
 
@@ -197,7 +240,11 @@ namespace Scripting
 
     void fireEvent(const std::string& eventName, const std::string& arg1, const std::string& arg2, const std::string& arg3)
     {
-        publishEvent(eventName, { arg1, arg2, arg3 });
+        if (externalApiEnabled())
+        {
+            try { publishEvent(eventName, { arg1, arg2, arg3 }); }
+            catch (...) {}
+        }
         LOG(LogDebug) << "fireEvent: " << eventName << " " << arg1 << " " << arg2 << " " << arg3;
 
         // Process splitted paths scripts

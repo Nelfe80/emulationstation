@@ -616,6 +616,7 @@ int main(int argc, char* argv[])
 	if (splashScreen)
 		window.renderSplashScreen(splashScreenProgress ? _("Loading system config...") : _("Loading..."));
 
+	Scripting::setExternalApiEnabled(Settings::getInstance()->getBool("ExternalFrontendApi"));
 	Scripting::fireEvent("start");
 
 	SystemScreenSaver screensaver(&window);

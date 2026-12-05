@@ -168,6 +168,24 @@ static bool isAllowed(const httplib::Request& req, httplib::Response& res)
 	return true;
 }
 
+static bool isExternalApiAllowed(const httplib::Request& req, httplib::Response& res)
+{
+	if (!Scripting::externalApiEnabled())
+	{
+		res.status = 404;
+		return false;
+	}
+
+	auto host = Utils::String::toLower(req.get_header_value("Host"));
+	if (req.remote_addr != "127.0.0.1" || (host != "127.0.0.1:1234" && host != "localhost:1234") ||
+		req.has_header("Origin") || req.has_header("Sec-Fetch-Site"))
+	{
+		res.status = 403;
+		return false;
+	}
+	return true;
+}
+
 static std::atomic<int> pendingPanelCommands{ 0 };
 
 static void postPanelCommand(Window* window, const std::string& id, const std::function<std::string()>& command, httplib::Response& res)
@@ -326,11 +344,8 @@ void HttpServerThread::run()
 
 	mHttpServer->Get("/events", [](const httplib::Request& req, httplib::Response& res)
 	{
-		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
-		{
-			res.status = 403;
+		if (!isExternalApiAllowed(req, res))
 			return;
-		}
 
 		uint64_t after = 0;
 		if (req.has_param("after"))
@@ -352,18 +367,30 @@ void HttpServerThread::run()
 		writer.Key("epoch"); writer.String(snapshot.epoch.c_str());
 		writer.Key("latest"); writer.Uint64(snapshot.latest);
 		writer.Key("reset"); writer.Bool(snapshot.reset);
-		writer.Key("events"); writer.StartArray();
-		for (const auto& event : snapshot.events)
+		auto writeEvent = [&](const Scripting::Event& event)
 		{
+			if (event.sequence == 0)
+			{
+				writer.Null();
+				return;
+			}
 			writer.StartObject();
 			writer.Key("sequence"); writer.Uint64(event.sequence);
 			writer.Key("event"); writer.String(event.name.c_str());
 			writer.Key("args"); writer.StartArray();
 			for (const auto& argument : event.arguments)
-				writer.String(argument.c_str());
+				writer.String(argument.data(), static_cast<rapidjson::SizeType>(argument.size()));
 			writer.EndArray();
 			writer.EndObject();
-		}
+		};
+		writer.Key("state"); writer.StartObject();
+		writer.Key("selection"); writeEvent(snapshot.selection);
+		writer.Key("lifecycle"); writeEvent(snapshot.lifecycle);
+		writer.Key("availability"); writeEvent(snapshot.availability);
+		writer.EndObject();
+		writer.Key("events"); writer.StartArray();
+		for (const auto& event : snapshot.events)
+			writeEvent(event);
 		writer.EndArray();
 		writer.EndObject();
 		res.set_header("Cache-Control", "no-store");
@@ -861,11 +888,8 @@ void HttpServerThread::run()
 	
 	mHttpServer->Post("/refreshgame", [this](const httplib::Request& req, httplib::Response& res)
 	{
-		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
-		{
-			res.status = 403;
+		if (!isExternalApiAllowed(req, res))
 			return;
-		}
 
 		rapidjson::Document doc;
 		if (req.body.size() > 16384 || doc.Parse(req.body.c_str()).HasParseError() || !doc.IsObject() ||
@@ -956,11 +980,8 @@ void HttpServerThread::run()
 
 	mHttpServer->Post("/panel", [this](const httplib::Request& req, httplib::Response& res)
 	{
-		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
-		{
-			res.status = 403;
+		if (!isExternalApiAllowed(req, res))
 			return;
-		}
 		ExternalPanelDefinition definition;
 		if (!GuiExternalPanel::parseDefinition(req.body, definition))
 		{
@@ -973,11 +994,8 @@ void HttpServerThread::run()
 
 	mHttpServer->Patch(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
 	{
-		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
-		{
-			res.status = 403;
+		if (!isExternalApiAllowed(req, res))
 			return;
-		}
 		std::string id = req.matches[1];
 		ExternalPanelPatch patch;
 		if (!GuiExternalPanel::validId(id) || !GuiExternalPanel::parsePatch(req.body, patch))
@@ -991,11 +1009,8 @@ void HttpServerThread::run()
 
 	mHttpServer->Delete(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
 	{
-		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
-		{
-			res.status = 403;
+		if (!isExternalApiAllowed(req, res))
 			return;
-		}
 		std::string id = req.matches[1];
 		if (!GuiExternalPanel::validId(id))
 		{
@@ -1191,27 +1206,9 @@ void HttpServerThread::run()
 		}
 		else if (ViewController::hasInstance())
 		{
-			std::vector<std::string> changedGames;
-			for (auto file : fileList)
-				if (file->getType() == GAME)
-					changedGames.push_back(file->getPath());
-
-			mWindow->postToUiThread([systemName, changedGames]()
+			mWindow->postToUiThread([system]()
 			{
-				auto system = SystemData::getSystem(systemName);
-				if (system == nullptr || !ViewController::hasInstance())
-					return;
-
-				auto vc = ViewController::get();
-				vc->onFileChanged(system->getRootFolder(), FILE_METADATA_CHANGED);
-				std::vector<FileData*> games;
-				for (const auto& path : changedGames)
-				{
-					auto game = system->getRootFolder()->FindByPath(path);
-					if (game != nullptr && game->getType() == GAME)
-						games.push_back(game);
-				}
-				vc->refreshGamePresentations(games, "", true);
+				ViewController::get()->onFileChanged(system->getRootFolder(), FILE_METADATA_CHANGED); // Update root folder			
 			});
 		}
 
