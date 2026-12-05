@@ -34,6 +34,7 @@
 #include "guis/GuiMsgBox.h"
 #include "utils/ThreadPool.h"
 #include <SDL_timer.h>
+#include <unordered_set>
 #include "TextToSpeech.h"
 #include "VolumeControl.h"
 #include "guis/GuiNetPlay.h"
@@ -463,35 +464,52 @@ void ViewController::onFileChanged(FileData* file, FileChangeType change)
 	}
 }
 
-void ViewController::refreshGamePresentation(FileData* file, const std::string& changedFile, bool aliasesOnly)
+void ViewController::refreshGamePresentation(FileData* file, const std::string& changedFile)
 {
-	if (file == nullptr || file->getType() != GAME)
+	refreshGamePresentations({ file }, changedFile);
+}
+
+void ViewController::refreshGamePresentations(const std::vector<FileData*>& files, const std::string& changedFile, bool aliasesOnly)
+{
+	std::unordered_set<FileData*> sources;
+	for (auto file : files)
+		if (file != nullptr && file->getType() == GAME && file->getSourceFileData() != nullptr)
+			sources.insert(file->getSourceFileData());
+
+	if (sources.empty())
 		return;
 
-	auto source = file->getSourceFileData();
-	if (source == nullptr)
-		return;
-
-	auto sourceView = mGameListViews.find(source->getSystem());
-	auto refresh = [&](IGameListView* view)
+	auto refresh = [&](IGameListView* view, SystemData* system)
 	{
-		if (view == nullptr || (aliasesOnly && sourceView != mGameListViews.end() && sourceView->second.get() == view))
+		if (view == nullptr)
 			return;
 
+		auto matches = [&](FileData* entry)
+		{
+			if (entry == nullptr || entry->getType() != GAME)
+				return false;
+			auto source = entry->getSourceFileData();
+			return sources.count(source) != 0 && (!aliasesOnly || source->getSystem() != system);
+		};
+
 		auto cursor = view->getCursor();
-		if (cursor != nullptr && cursor->getSourceFileData() == source)
+		if (matches(cursor))
 			view->refreshDetails(changedFile);
 
 		for (auto entry : view->getFileDataEntries())
-			if (entry != nullptr && entry != cursor && entry->getSourceFileData() == source)
+			if (entry != cursor && matches(entry))
 				view->refreshEntry(entry, changedFile);
 	};
 
 	auto current = dynamic_cast<IGameListView*>(mCurrentView.get());
-	refresh(current);
+	bool currentVisited = false;
 	for (const auto& entry : mGameListViews)
-		if (entry.second.get() != current)
-			refresh(entry.second.get());
+	{
+		refresh(entry.second.get(), entry.first);
+		currentVisited = currentVisited || entry.second.get() == current;
+	}
+	if (!currentVisited && current != nullptr)
+		refresh(current, mState.viewing == GAME_LIST ? mState.getSystem() : nullptr);
 }
 
 bool ViewController::doLaunchGame(FileData* game, LaunchGameOptions options)

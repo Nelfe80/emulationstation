@@ -890,11 +890,17 @@ void HttpServerThread::run()
 		{
 			auto system = SystemData::getSystem(systemName);
 			if (system == nullptr || system->getRootFolder() == nullptr || !ViewController::hasInstance())
+			{
+				Scripting::publishEvent("refresh-rejected", { systemName, path, "system-not-found" });
 				return;
+			}
 
 			auto game = system->getRootFolder()->FindByPath(path);
 			if (game == nullptr || game->getType() != GAME)
+			{
+				Scripting::publishEvent("refresh-rejected", { systemName, path, "game-not-found" });
 				return;
+			}
 
 			std::string changedFile;
 			if (!media.empty())
@@ -907,6 +913,7 @@ void HttpServerThread::run()
 			}
 
 			ViewController::get()->refreshGamePresentation(game, changedFile);
+			Scripting::publishEvent("refresh-completed", { systemName, path, media });
 		});
 
 		res.status = 202;
@@ -1197,12 +1204,14 @@ void HttpServerThread::run()
 
 				auto vc = ViewController::get();
 				vc->onFileChanged(system->getRootFolder(), FILE_METADATA_CHANGED);
+				std::vector<FileData*> games;
 				for (const auto& path : changedGames)
 				{
 					auto game = system->getRootFolder()->FindByPath(path);
 					if (game != nullptr && game->getType() == GAME)
-						vc->refreshGamePresentation(game, "", true);
+						games.push_back(game);
 				}
+				vc->refreshGamePresentations(games, "", true);
 			});
 		}
 

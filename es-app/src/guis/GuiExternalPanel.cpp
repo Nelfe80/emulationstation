@@ -298,7 +298,10 @@ void GuiExternalPanel::updateRow(Row& row)
 		row.label->setColor(item.enabled ? color : (color & 0xFFFFFF00) | 0x70);
 	}
 	if (item.type == "image")
-		std::static_pointer_cast<ImageComponent>(row.value)->setImage(item.value, false, ImageComponent::MaxSizeInfo::Empty, true, false);
+	{
+		auto image = std::static_pointer_cast<ImageComponent>(row.value);
+		image->setImage(item.value, false, image->getMaxSizeInfo(), true, false);
+	}
 	else if (item.type == "progress")
 		std::static_pointer_cast<PanelProgress>(row.value)->setProgress(std::stoi(item.value));
 	else if (item.type == "switch")
@@ -308,9 +311,18 @@ void GuiExternalPanel::updateRow(Row& row)
 		auto control = std::static_pointer_cast<OptionListComponent<std::string>>(row.value);
 		if (control->getSelected() != item.value)
 		{
+			control->setSelectedChangedCallback(nullptr);
 			control->clear();
 			for (const auto& option : item.options)
 				control->add(option.first, option.second, option.second == item.value, false);
+			control->setSelectedChangedCallback([this, id = item.id](const std::string& value)
+			{
+				if (!mUpdating)
+				{
+					mRows.at(id).spec.value = value;
+					Scripting::publishEvent("panel-change", { mId, id, value });
+				}
+			});
 		}
 	}
 }
@@ -331,6 +343,8 @@ bool GuiExternalPanel::applyPatch(const ExternalPanelPatch& patch)
 			return false;
 		next.enabled = patch.enabled;
 	}
+	if ((next.type == "action" || next.type == "switch" || next.type == "option") && next.label.empty())
+		return false;
 	if (!validValue(next) || (next.type == "image" && !isLocalImage(next.value)))
 		return false;
 	it->second.spec = next;
