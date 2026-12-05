@@ -61,6 +61,7 @@ public:
 	void ReloadAndGoToStart();
 
 	void onFileChanged(FileData* file, FileChangeType change);
+	void refreshGamePresentation(FileData* file, const std::string& changedFile = "", bool aliasesOnly = false);
 
 	// Plays a nice launch effect and launches the game at the end of it.
 	// Once the game terminates, plays a return effect.

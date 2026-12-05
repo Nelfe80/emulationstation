@@ -13,6 +13,7 @@
 #include "SystemData.h"
 #include "FileData.h"
 #include "views/ViewController.h"
+#include <rapidjson/document.h>
 #include <unordered_map>
 #include "CollectionSystemManager.h"
 #include "guis/GuiMenu.h"
@@ -779,6 +780,59 @@ void HttpServerThread::run()
 	});
 
 	
+	mHttpServer->Post("/refreshgame", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
+		{
+			res.status = 403;
+			return;
+		}
+
+		rapidjson::Document doc;
+		if (req.body.size() > 16384 || doc.Parse(req.body.c_str()).HasParseError() || !doc.IsObject() ||
+			!doc.HasMember("system") || !doc["system"].IsString() ||
+			!doc.HasMember("path") || !doc["path"].IsString() ||
+			(doc.HasMember("media") && !doc["media"].IsString()))
+		{
+			res.status = 400;
+			return;
+		}
+
+		std::string systemName = doc["system"].GetString();
+		std::string path = doc["path"].GetString();
+		std::string media = doc.HasMember("media") ? doc["media"].GetString() : "";
+		if (systemName.empty() || path.empty())
+		{
+			res.status = 400;
+			return;
+		}
+
+		mWindow->postToUiThread([systemName, path, media]()
+		{
+			auto system = SystemData::getSystem(systemName);
+			if (system == nullptr || system->getRootFolder() == nullptr || !ViewController::hasInstance())
+				return;
+
+			auto game = system->getRootFolder()->FindByPath(path);
+			if (game == nullptr || game->getType() != GAME)
+				return;
+
+			std::string changedFile;
+			if (!media.empty())
+			{
+				for (const auto& mdd : MetaDataList::getMDD())
+					if (mdd.key == media && mdd.type == MD_PATH)
+						changedFile = game->getMetadata(mdd.id);
+				if (!changedFile.empty())
+					Utils::FileSystem::FileSystemCache::reset(changedFile);
+			}
+
+			ViewController::get()->refreshGamePresentation(game, changedFile);
+		});
+
+		res.status = 202;
+	});
+
 	mHttpServer->Get("/reloadgames", [this](const httplib::Request& req, httplib::Response& res)
 	{	
 		if (!isAllowed(req, res))
@@ -999,9 +1053,25 @@ void HttpServerThread::run()
 		}
 		else if (ViewController::hasInstance())
 		{
-			mWindow->postToUiThread([system]()
+			std::vector<std::string> changedGames;
+			for (auto file : fileList)
+				if (file->getType() == GAME)
+					changedGames.push_back(file->getPath());
+
+			mWindow->postToUiThread([systemName, changedGames]()
 			{
-				ViewController::get()->onFileChanged(system->getRootFolder(), FILE_METADATA_CHANGED); // Update root folder			
+				auto system = SystemData::getSystem(systemName);
+				if (system == nullptr || !ViewController::hasInstance())
+					return;
+
+				auto vc = ViewController::get();
+				vc->onFileChanged(system->getRootFolder(), FILE_METADATA_CHANGED);
+				for (const auto& path : changedGames)
+				{
+					auto game = system->getRootFolder()->FindByPath(path);
+					if (game != nullptr && game->getType() == GAME)
+						vc->refreshGamePresentation(game, "", true);
+				}
 			});
 		}
 

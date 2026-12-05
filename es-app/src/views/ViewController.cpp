@@ -463,6 +463,37 @@ void ViewController::onFileChanged(FileData* file, FileChangeType change)
 	}
 }
 
+void ViewController::refreshGamePresentation(FileData* file, const std::string& changedFile, bool aliasesOnly)
+{
+	if (file == nullptr || file->getType() != GAME)
+		return;
+
+	auto source = file->getSourceFileData();
+	if (source == nullptr)
+		return;
+
+	auto sourceView = mGameListViews.find(source->getSystem());
+	auto refresh = [&](IGameListView* view)
+	{
+		if (view == nullptr || (aliasesOnly && sourceView != mGameListViews.end() && sourceView->second.get() == view))
+			return;
+
+		auto cursor = view->getCursor();
+		if (cursor != nullptr && cursor->getSourceFileData() == source)
+			view->refreshDetails(changedFile);
+
+		for (auto entry : view->getFileDataEntries())
+			if (entry != nullptr && entry != cursor && entry->getSourceFileData() == source)
+				view->refreshEntry(entry, changedFile);
+	};
+
+	auto current = dynamic_cast<IGameListView*>(mCurrentView.get());
+	refresh(current);
+	for (const auto& entry : mGameListViews)
+		if (entry.second.get() != current)
+			refresh(entry.second.get());
+}
+
 bool ViewController::doLaunchGame(FileData* game, LaunchGameOptions options)
 {
 	if (mCurrentView) mCurrentView->onHide();

@@ -487,6 +487,7 @@ std::string HttpApi::getCaps()
 
 	// MetaDataId::SortName is disabled in this EmulationStation 
 	writer.Key("SortName"); writer.Bool(false);
+	writer.Key("RefreshGamePresentation"); writer.Bool(true);
 
 	//	:
 	// add capability info for web client 
