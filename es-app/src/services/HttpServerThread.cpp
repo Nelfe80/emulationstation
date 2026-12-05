@@ -186,32 +186,53 @@ static bool isExternalApiAllowed(const httplib::Request& req, httplib::Response&
 	return true;
 }
 
-static std::atomic<int> pendingPanelCommands{ 0 };
+static std::atomic<int> pendingExternalCommands{ 0 };
+static std::atomic<uint64_t> externalRequestCounter{ 0 };
 
-static void postPanelCommand(Window* window, const std::string& id, const std::function<std::string()>& command, httplib::Response& res)
+static bool readExternalInstance(const httplib::Request& req, uint64_t& instance)
 {
-	if (pendingPanelCommands.fetch_add(1) >= 32)
+	auto value = req.get_param_value("instance");
+	if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
+		return false;
+	try { instance = std::stoull(value); }
+	catch (...) { return false; }
+	return instance != 0;
+}
+
+static void postExternalCommand(Window* window, const std::string& operation, const std::string& id, const std::function<std::string()>& command, httplib::Response& res)
+{
+	if (pendingExternalCommands.fetch_add(1) >= 32)
 	{
-		--pendingPanelCommands;
+		--pendingExternalCommands;
 		res.status = 429;
 		return;
 	}
 
+	auto requestId = std::to_string(++externalRequestCounter);
 	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-	window->postToUiThread([id, command, deadline]()
+	try
 	{
-		--pendingPanelCommands;
-		std::string error;
-		if (std::chrono::steady_clock::now() > deadline)
-			error = "expired";
-		else
+		window->postToUiThread([requestId, operation, id, command, deadline]()
 		{
-			try { error = command(); }
-			catch (...) { error = "internal-error"; }
-		}
-		if (!error.empty())
-			Scripting::publishEvent("panel-rejected", { id, error });
-	});
+			--pendingExternalCommands;
+			std::string error;
+			if (std::chrono::steady_clock::now() > deadline)
+				error = "expired";
+			else
+			{
+				try { error = command(); }
+				catch (...) { error = "internal-error"; }
+			}
+			Scripting::publishEvent("command-result", { requestId, operation, id, error });
+		}, nullptr, false);
+	}
+	catch (...)
+	{
+		--pendingExternalCommands;
+		res.status = 503;
+		return;
+	}
+	res.set_content("{\"requestId\":\"" + requestId + "\"}", "application/json");
 	res.status = 202;
 }
 
@@ -913,7 +934,7 @@ void HttpServerThread::run()
 			return;
 		}
 
-		postPanelCommand(mWindow, path, [systemName, path, media, sequence]() -> std::string
+		postExternalCommand(mWindow, "refreshgame", path, [systemName, path, media, sequence]() -> std::string
 		{
 			if (!ViewController::hasInstance())
 				return "frontend-not-ready";
@@ -972,7 +993,7 @@ void HttpServerThread::run()
 			return;
 		}
 		auto window = mWindow;
-		postPanelCommand(window, definition.id, [window, definition]() { return GuiExternalPanel::open(window, definition); }, res);
+		postExternalCommand(window, "panel.open", definition.id, [window, definition]() { return GuiExternalPanel::open(window, definition); }, res);
 	});
 
 	mHttpServer->Patch(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
@@ -981,13 +1002,14 @@ void HttpServerThread::run()
 			return;
 		std::string id = req.matches[1];
 		ExternalPanelPatch patch;
-		if (!GuiExternalPanel::validId(id) || !GuiExternalPanel::parsePatch(req.body, patch))
+		uint64_t instance = 0;
+		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance) || !GuiExternalPanel::parsePatch(req.body, patch))
 		{
 			res.status = 400;
 			return;
 		}
 		auto window = mWindow;
-		postPanelCommand(window, id, [window, id, patch]() { return GuiExternalPanel::patch(window, id, patch); }, res);
+		postExternalCommand(window, "panel.patch", id, [window, id, instance, patch]() { return GuiExternalPanel::patch(window, id, instance, patch); }, res);
 	});
 
 	mHttpServer->Delete(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
@@ -995,13 +1017,14 @@ void HttpServerThread::run()
 		if (!isExternalApiAllowed(req, res))
 			return;
 		std::string id = req.matches[1];
-		if (!GuiExternalPanel::validId(id))
+		uint64_t instance = 0;
+		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance))
 		{
 			res.status = 400;
 			return;
 		}
 		auto window = mWindow;
-		postPanelCommand(window, id, [window, id]() { return GuiExternalPanel::close(window, id); }, res);
+		postExternalCommand(window, "panel.close", id, [window, id, instance]() { return GuiExternalPanel::close(window, id, instance); }, res);
 	});
 
 	mHttpServer->Post("/messagebox", [this](const httplib::Request& req, httplib::Response& res)

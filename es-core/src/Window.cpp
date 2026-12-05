@@ -1248,7 +1248,7 @@ void Window::unregisterPostedFunctions(void* data)
 	}
 }
 
-void Window::postToUiThread(const std::function<void()>& func, void* data)
+void Window::postToUiThread(const std::function<void()>& func, void* data, bool wake)
 {	
 	std::unique_lock<std::mutex> lock(mNotificationMessagesLock);
 
@@ -1256,7 +1256,7 @@ void Window::postToUiThread(const std::function<void()>& func, void* data)
 	pf.func = func;
 	pf.container = data;
 	mFunctions.push_back(pf);
-	if (mSleeping || !PowerSaver::getState())
+	if (wake && (mSleeping || !PowerSaver::getState()))
 	{
 		mSleeping = false;
 		mTimeSinceLastInput = 0;

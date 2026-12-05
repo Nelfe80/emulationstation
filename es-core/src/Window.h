@@ -89,7 +89,7 @@ public:
 	bool cancelScreenSaver();
 	void renderScreenSaver();
 
-	void postToUiThread(const std::function<void()>& func, void* data = nullptr);
+	void postToUiThread(const std::function<void()>& func, void* data = nullptr, bool wake = true);
 	void unregisterPostedFunctions(void* data);
 	void reactivateGui();
 

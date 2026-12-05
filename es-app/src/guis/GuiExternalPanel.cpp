@@ -1,6 +1,11 @@
 #include "guis/GuiExternalPanel.h"
 
 #include "Window.h"
+#include "views/ViewController.h"
+#include "FileData.h"
+#include <SDL_video.h>
+#include <SDL_keycode.h>
+#include <memory>
 #include "Scripting.h"
 #include "LocaleES.h"
 #include "components/ImageComponent.h"
@@ -44,9 +49,11 @@ namespace
 			return true;
 		if (path.find("://") != std::string::npos || path.find("//") == 0 || path.find("\\\\") == 0)
 			return false;
+		if (!Utils::FileSystem::isAbsolute(path))
+			return false;
 		auto ext = Utils::String::toLower(Utils::FileSystem::getExtension(path));
 		return (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif") &&
-			Utils::FileSystem::isRegularFile(path);
+			Utils::FileSystem::isRegularFile(path) && Utils::FileSystem::getFileSize(path) <= 8 * 1024 * 1024;
 	}
 
 	bool isProgress(const std::string& value)
@@ -114,6 +121,19 @@ bool GuiExternalPanel::parseDefinition(const std::string& body, ExternalPanelDef
 		definition.fullscreen = doc["fullscreen"].GetBool();
 	}
 
+	if (doc.HasMember("leaseSeconds"))
+	{
+		if (!doc["leaseSeconds"].IsInt() || doc["leaseSeconds"].GetInt() < 5 || doc["leaseSeconds"].GetInt() > 300)
+			return false;
+		definition.leaseSeconds = doc["leaseSeconds"].GetInt();
+	}
+	if (doc.HasMember("selectionSequence"))
+	{
+		if (!doc["selectionSequence"].IsUint64() || doc["selectionSequence"].GetUint64() == 0)
+			return false;
+		definition.selectionSequence = doc["selectionSequence"].GetUint64();
+	}
+
 	std::set<std::string> ids;
 	for (const auto& value : doc["components"].GetArray())
 	{
@@ -163,8 +183,16 @@ bool GuiExternalPanel::parseDefinition(const std::string& body, ExternalPanelDef
 bool GuiExternalPanel::parsePatch(const std::string& body, ExternalPanelPatch& patch)
 {
 	rapidjson::Document doc;
-	if (body.size() > 8192 || doc.Parse(body.c_str()).HasParseError() || !doc.IsObject() ||
-		!readString(doc, "component", patch.component, 80, true) || !validId(patch.component))
+	if (body.size() > 8192 || doc.Parse(body.c_str()).HasParseError() || !doc.IsObject())
+		return false;
+	if (doc.HasMember("keepalive"))
+	{
+		if (!doc["keepalive"].IsBool() || !doc["keepalive"].GetBool() || doc.MemberCount() != 1)
+			return false;
+		patch.keepalive = true;
+		return true;
+	}
+	if (!readString(doc, "component", patch.component, 80, true) || !validId(patch.component))
 		return false;
 	patch.hasLabel = doc.HasMember("label");
 	patch.hasValue = doc.HasMember("value");
@@ -184,9 +212,11 @@ bool GuiExternalPanel::parsePatch(const std::string& body, ExternalPanelPatch& p
 
 GuiExternalPanel::GuiExternalPanel(Window* window, const ExternalPanelDefinition& definition)
 	: GuiComponent(window), mMenu(window, definition.title, Font::get(FONT_SIZE_LARGE), "", false),
-	  mId(definition.id), mFullscreen(definition.fullscreen)
+	  mId(definition.id), mFullscreen(definition.fullscreen), mLeaseSeconds(definition.leaseSeconds)
 {
 	addChild(&mMenu);
+	renew();
+	mInputAfter = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
 	bool focused = false;
 	for (const auto& item : definition.items)
 	{
@@ -194,7 +224,7 @@ GuiExternalPanel::GuiExternalPanel(Window* window, const ExternalPanelDefinition
 		addItem(item, selectable && !focused);
 		focused = focused || selectable;
 	}
-	mMenu.addButton(_("BACK"), _("go back"), [this] { delete this; });
+	mMenu.addButton(_("BACK"), _("go back"), [this] { mCloseReason = "back"; mCloseRequested = true; });
 	if (!focused)
 		mMenu.setCursorToButtons();
 	layout();
@@ -203,7 +233,45 @@ GuiExternalPanel::GuiExternalPanel(Window* window, const ExternalPanelDefinition
 GuiExternalPanel::~GuiExternalPanel()
 {
 	sPanels.erase(std::remove(sPanels.begin(), sPanels.end(), this), sPanels.end());
-	Scripting::publishEvent("panel-closed", { mId });
+	if (mInstance != 0)
+	{
+		try { Scripting::publishEvent("panel-closed", { mId, instanceString(), mCloseReason }); }
+		catch (...) {}
+	}
+}
+
+bool GuiExternalPanel::expired() const
+{
+	return std::chrono::steady_clock::now() >= mDeadline;
+}
+
+void GuiExternalPanel::renew()
+{
+	mDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(mLeaseSeconds);
+}
+
+std::string GuiExternalPanel::instanceString() const
+{
+	return std::to_string(mInstance);
+}
+
+void GuiExternalPanel::update(int deltaTime)
+{
+	if (mCloseRequested || expired())
+	{
+		if (!mCloseRequested)
+			mCloseReason = "expired";
+		delete this;
+		return;
+	}
+	GuiComponent::update(deltaTime);
+}
+
+void GuiExternalPanel::topWindow(bool isTop)
+{
+	GuiComponent::topWindow(isTop);
+	if (isTop)
+		mInputAfter = std::chrono::steady_clock::now() + std::chrono::milliseconds(150);
 }
 
 void GuiExternalPanel::layout()
@@ -233,7 +301,7 @@ void GuiExternalPanel::addItem(const ExternalPanelItem& item, bool setCursor)
 		entry.makeAcceptInputHandler([this, id = item.id]
 		{
 			if (mRows.at(id).spec.enabled)
-				Scripting::publishEvent("panel-action", { mId, id });
+				Scripting::publishEvent("panel-action", { mId, id, instanceString() });
 		});
 	}
 	else if (item.type == "switch")
@@ -245,7 +313,7 @@ void GuiExternalPanel::addItem(const ExternalPanelItem& item, bool setCursor)
 			if (!mUpdating)
 			{
 				mRows.at(id).spec.value = ptr->getValue();
-				Scripting::publishEvent("panel-change", { mId, id, ptr->getValue() });
+				Scripting::publishEvent("panel-change", { mId, id, ptr->getValue(), instanceString() });
 			}
 		});
 		row.value = control;
@@ -260,7 +328,7 @@ void GuiExternalPanel::addItem(const ExternalPanelItem& item, bool setCursor)
 			if (!mUpdating)
 			{
 				mRows.at(id).spec.value = value;
-				Scripting::publishEvent("panel-change", { mId, id, value });
+				Scripting::publishEvent("panel-change", { mId, id, value, instanceString() });
 			}
 		});
 		row.value = control;
@@ -268,7 +336,8 @@ void GuiExternalPanel::addItem(const ExternalPanelItem& item, bool setCursor)
 	else if (item.type == "image")
 	{
 		auto image = std::make_shared<ImageComponent>(mWindow);
-		image->setMaxSize(Renderer::getScreenWidth() * 0.5f, Renderer::getScreenHeight() * 0.25f);
+		image->setMaxSize(std::min(Renderer::getScreenWidth() * 0.8f, Renderer::getScreenHeight() * 0.8f), Renderer::getScreenHeight() * 0.25f);
+		entry.addElement(std::make_shared<GuiComponent>(mWindow), true);
 		row.value = image;
 	}
 	else if (item.type == "progress")
@@ -320,7 +389,7 @@ void GuiExternalPanel::updateRow(Row& row)
 				if (!mUpdating)
 				{
 					mRows.at(id).spec.value = value;
-					Scripting::publishEvent("panel-change", { mId, id, value });
+					Scripting::publishEvent("panel-change", { mId, id, value, instanceString() });
 				}
 			});
 		}
@@ -357,12 +426,21 @@ bool GuiExternalPanel::applyPatch(const ExternalPanelPatch& patch)
 
 bool GuiExternalPanel::input(InputConfig* config, Input input)
 {
-	if (config->isMappedTo(BUTTON_BACK, input) && input.value != 0)
+	if (config == nullptr || mCloseRequested)
+		return true;
+	if (input.value != 0 && (config->isMappedTo(BUTTON_BACK, input) ||
+		(config->getDeviceId() == DEVICE_KEYBOARD && input.id == SDLK_ESCAPE) ||
+		(!config->isConfigured() && input.type == TYPE_BUTTON)))
 	{
-		delete this;
+		mCloseReason = "back";
+		mCloseRequested = true;
 		return true;
 	}
-	return GuiComponent::input(config, input);
+	if (input.value != 0 && config->isMappedTo(BUTTON_OK, input) &&
+		std::chrono::steady_clock::now() < mInputAfter)
+		return true;
+	GuiComponent::input(config, input);
+	return true;
 }
 
 std::vector<HelpPrompt> GuiExternalPanel::getHelpPrompts()
@@ -382,8 +460,21 @@ GuiExternalPanel* GuiExternalPanel::find(Window* window, const std::string& id)
 
 std::string GuiExternalPanel::open(Window* window, const ExternalPanelDefinition& definition)
 {
-	if (GuiComponent::isLaunchTransitionRunning || window->peekGui() == nullptr)
+	auto top = window->peekGui();
+	auto controller = ViewController::get();
+	auto parent = dynamic_cast<GuiExternalPanel*>(top);
+	auto sdlWindow = Renderer::getSDLWindow();
+	if (!Scripting::externalApiEnabled() || top == nullptr || controller == nullptr ||
+		GuiComponent::isLaunchTransitionRunning || FileData::GetRunningGame() != nullptr ||
+		window->isSleeping() || window->isScreenSaverActive() || sdlWindow == nullptr ||
+		(SDL_GetWindowFlags(sdlWindow) & SDL_WINDOW_INPUT_FOCUS) == 0)
 		return "frontend-not-ready";
+	if (parent == nullptr && (top != controller || !controller->isExternalFrontendReady()))
+		return "frontend-not-ready";
+	if (parent != nullptr && (parent->mCloseRequested || parent->expired()))
+		return "parent-closing";
+	if (definition.selectionSequence != 0 && !controller->matchesExternalSelection(definition.selectionSequence))
+		return "selection-changed";
 	if (find(window, definition.id) != nullptr)
 		return "panel-exists";
 	if (sPanels.size() >= 4)
@@ -391,34 +482,46 @@ std::string GuiExternalPanel::open(Window* window, const ExternalPanelDefinition
 	for (const auto& item : definition.items)
 		if (item.type == "image" && !isLocalImage(item.value))
 			return "invalid-image";
-	auto panel = new GuiExternalPanel(window, definition);
-	sPanels.push_back(panel);
-	window->cancelScreenSaver();
-	window->pushGui(panel);
-	Scripting::publishEvent("panel-opened", { definition.id });
+
+	std::unique_ptr<GuiExternalPanel> panel(new GuiExternalPanel(window, definition));
+	sPanels.push_back(panel.get());
+	window->pushGui(panel.get());
+	panel->mInstance = Scripting::publishEvent("panel-opened", { definition.id });
+	if (panel->mInstance == 0)
+		return "event-unavailable";
+	panel.release();
 	return "";
 }
 
-std::string GuiExternalPanel::patch(Window* window, const std::string& id, const ExternalPanelPatch& patch)
+std::string GuiExternalPanel::patch(Window* window, const std::string& id, uint64_t instance, const ExternalPanelPatch& patch)
 {
 	auto panel = find(window, id);
-	if (panel == nullptr)
+	if (panel == nullptr || panel->mInstance != instance)
 		return "panel-not-found";
-	if (window->peekGui() != panel || GuiComponent::isLaunchTransitionRunning)
+	if (panel->mCloseRequested || panel->expired())
+		return "panel-closing";
+	if (patch.keepalive)
+	{
+		panel->renew();
+		return "";
+	}
+	if (window->peekGui() != panel || GuiComponent::isLaunchTransitionRunning || FileData::GetRunningGame() != nullptr)
 		return "panel-not-active";
 	if (!panel->applyPatch(patch))
 		return "invalid-patch";
-	Scripting::publishEvent("panel-updated", { id, patch.component });
+	panel->renew();
+	Scripting::publishEvent("panel-updated", { id, patch.component, panel->instanceString() });
 	return "";
 }
 
-std::string GuiExternalPanel::close(Window* window, const std::string& id)
+std::string GuiExternalPanel::close(Window* window, const std::string& id, uint64_t instance)
 {
 	auto panel = find(window, id);
-	if (panel == nullptr)
+	if (panel == nullptr || panel->mInstance != instance)
 		return "panel-not-found";
 	if (window->peekGui() != panel)
 		return "panel-not-active";
+	panel->mCloseReason = "closed";
 	delete panel;
 	return "";
 }
