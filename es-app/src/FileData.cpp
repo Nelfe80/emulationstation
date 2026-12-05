@@ -786,6 +786,7 @@ bool FileData::launchGame(Window* window, LaunchGameOptions options)
 	AudioManager::getInstance()->deinit();
 	VolumeControl::getInstance()->deinit();
 
+	auto session = std::to_string(Scripting::publishEvent("game-launching", { gameToUpdate->getPath(), system->getName(), gameToUpdate->getName() }));
 	bool hideWindow = Settings::getInstance()->getBool("HideWindow");
 	window->deinit(hideWindow);
 	
@@ -814,6 +815,7 @@ bool FileData::launchGame(Window* window, LaunchGameOptions options)
 	
 	Romm::setGameRunning(true); // RomM background work waits while the game runs
 	int exitCode = process.run();
+	Scripting::publishEvent("game-process-exited", { session, gameToUpdate->getPath(), std::to_string(exitCode) });
 	Romm::setGameRunning(false);
 	
 	// Resume watchers when returning to ES
@@ -888,6 +890,7 @@ bool FileData::launchGame(Window* window, LaunchGameOptions options)
 	}
 
 	window->reactivateGui();
+	Scripting::publishEvent("frontend-restored", { session, gameToUpdate->getPath(), system->getName() });
 
 	if (system != nullptr && system->getTheme() != nullptr)
 		AudioManager::getInstance()->changePlaylist(system->getTheme(), true);

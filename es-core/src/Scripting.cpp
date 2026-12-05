@@ -9,11 +9,56 @@
 #include <set>
 #include <map>
 #include <mutex>
+#include <deque>
+#include <chrono>
+#include <condition_variable>
 
 using namespace Utils::Platform;
 
 namespace Scripting
 {
+    namespace
+    {
+        struct EventQueue
+        {
+            std::mutex lock;
+            std::deque<Event> events;
+            uint64_t latest = 0;
+            const std::string epoch = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
+        };
+
+        EventQueue& eventQueue()
+        {
+            static EventQueue queue;
+            return queue;
+        }
+    }
+
+    uint64_t publishEvent(const std::string& name, const std::vector<std::string>& arguments)
+    {
+        auto& queue = eventQueue();
+        std::lock_guard<std::mutex> lock(queue.lock);
+        uint64_t sequence = ++queue.latest;
+        queue.events.push_back({ sequence, name, arguments });
+        if (queue.events.size() > 512)
+            queue.events.pop_front();
+        return sequence;
+    }
+
+    EventSnapshot getEvents(uint64_t after, const std::string& epoch)
+    {
+        auto& queue = eventQueue();
+        std::lock_guard<std::mutex> lock(queue.lock);
+        bool reset = (!epoch.empty() && epoch != queue.epoch) || after > queue.latest ||
+            (!queue.events.empty() && after < queue.events.front().sequence - 1);
+        EventSnapshot result{ queue.epoch, queue.latest, reset, {} };
+        for (const auto& event : queue.events)
+            if (reset || event.sequence > after)
+                result.events.push_back(event);
+        return result;
+    }
+
+
 #if WIN32
     static std::thread*                 mScriptQueueThread = nullptr;
     static std::list<std::string>       mScriptQueue;
@@ -152,6 +197,7 @@ namespace Scripting
 
     void fireEvent(const std::string& eventName, const std::string& arg1, const std::string& arg2, const std::string& arg3)
     {
+        publishEvent(eventName, { arg1, arg2, arg3 });
         LOG(LogDebug) << "fireEvent: " << eventName << " " << arg1 << " " << arg2 << " " << arg3;
 
         // Process splitted paths scripts

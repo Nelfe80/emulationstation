@@ -14,6 +14,7 @@
 #include "FileData.h"
 #include "views/ViewController.h"
 #include <rapidjson/document.h>
+#include "Scripting.h"
 #include <unordered_map>
 #include "CollectionSystemManager.h"
 #include "guis/GuiMenu.h"
@@ -289,6 +290,52 @@ void HttpServerThread::run()
 			return;
 
 		res.set_content(HttpApi::getCaps(), "application/json");
+	});
+
+	mHttpServer->Get("/events", [](const httplib::Request& req, httplib::Response& res)
+	{
+		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
+		{
+			res.status = 403;
+			return;
+		}
+
+		uint64_t after = 0;
+		if (req.has_param("after"))
+		{
+			auto value = req.get_param_value("after");
+			if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
+			{
+				res.status = 400;
+				return;
+			}
+			try { after = std::stoull(value); }
+			catch (...) { res.status = 400; return; }
+		}
+
+		auto snapshot = Scripting::getEvents(after, req.get_param_value("epoch"));
+		rapidjson::StringBuffer buffer;
+		rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+		writer.StartObject();
+		writer.Key("epoch"); writer.String(snapshot.epoch.c_str());
+		writer.Key("latest"); writer.Uint64(snapshot.latest);
+		writer.Key("reset"); writer.Bool(snapshot.reset);
+		writer.Key("events"); writer.StartArray();
+		for (const auto& event : snapshot.events)
+		{
+			writer.StartObject();
+			writer.Key("sequence"); writer.Uint64(event.sequence);
+			writer.Key("event"); writer.String(event.name.c_str());
+			writer.Key("args"); writer.StartArray();
+			for (const auto& argument : event.arguments)
+				writer.String(argument.c_str());
+			writer.EndArray();
+			writer.EndObject();
+		}
+		writer.EndArray();
+		writer.EndObject();
+		res.set_header("Cache-Control", "no-store");
+		res.set_content(buffer.GetString(), "application/json");
 	});
 
 	mHttpServer->Get("/systems", [](const httplib::Request& req, httplib::Response& res)

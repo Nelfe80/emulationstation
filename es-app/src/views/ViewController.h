@@ -138,6 +138,8 @@ private:
 	bool mLockInput;
 	std::shared_ptr<GuiComponent>	mDeferPlayViewTransitionTo;
 	State mState;
+	std::vector<std::string> mExternalSelection;
+	bool mExternalLaunchTransition = false;
 };
 
 #endif // ES_APP_VIEWS_VIEW_CONTROLLER_H
