@@ -15,6 +15,9 @@
 #include "views/ViewController.h"
 #include <rapidjson/document.h>
 #include "Scripting.h"
+#include "guis/GuiExternalPanel.h"
+#include <atomic>
+#include <chrono>
 #include <unordered_map>
 #include "CollectionSystemManager.h"
 #include "guis/GuiMenu.h"
@@ -163,6 +166,35 @@ static bool isAllowed(const httplib::Request& req, httplib::Response& res)
 	}
 
 	return true;
+}
+
+static std::atomic<int> pendingPanelCommands{ 0 };
+
+static void postPanelCommand(Window* window, const std::string& id, const std::function<std::string()>& command, httplib::Response& res)
+{
+	if (pendingPanelCommands.fetch_add(1) >= 32)
+	{
+		--pendingPanelCommands;
+		res.status = 429;
+		return;
+	}
+
+	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	window->postToUiThread([id, command, deadline]()
+	{
+		--pendingPanelCommands;
+		std::string error;
+		if (std::chrono::steady_clock::now() > deadline)
+			error = "expired";
+		else
+		{
+			try { error = command(); }
+			catch (...) { error = "internal-error"; }
+		}
+		if (!error.empty())
+			Scripting::publishEvent("panel-rejected", { id, error });
+	});
+	res.status = 202;
 }
 
 void HttpServerThread::run()
@@ -913,6 +945,58 @@ void HttpServerThread::run()
 		}
 
 		res.set_content("OK", "text/plain");
+	});
+
+	mHttpServer->Post("/panel", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
+		{
+			res.status = 403;
+			return;
+		}
+		ExternalPanelDefinition definition;
+		if (!GuiExternalPanel::parseDefinition(req.body, definition))
+		{
+			res.status = 400;
+			return;
+		}
+		auto window = mWindow;
+		postPanelCommand(window, definition.id, [window, definition]() { return GuiExternalPanel::open(window, definition); }, res);
+	});
+
+	mHttpServer->Patch(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
+		{
+			res.status = 403;
+			return;
+		}
+		std::string id = req.matches[1];
+		ExternalPanelPatch patch;
+		if (!GuiExternalPanel::validId(id) || !GuiExternalPanel::parsePatch(req.body, patch))
+		{
+			res.status = 400;
+			return;
+		}
+		auto window = mWindow;
+		postPanelCommand(window, id, [window, id, patch]() { return GuiExternalPanel::patch(window, id, patch); }, res);
+	});
+
+	mHttpServer->Delete(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (req.remote_addr != "127.0.0.1" || req.has_header("Origin"))
+		{
+			res.status = 403;
+			return;
+		}
+		std::string id = req.matches[1];
+		if (!GuiExternalPanel::validId(id))
+		{
+			res.status = 400;
+			return;
+		}
+		auto window = mWindow;
+		postPanelCommand(window, id, [window, id]() { return GuiExternalPanel::close(window, id); }, res);
 	});
 
 	mHttpServer->Post("/messagebox", [this](const httplib::Request& req, httplib::Response& res)

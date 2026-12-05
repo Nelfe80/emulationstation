@@ -489,6 +489,7 @@ std::string HttpApi::getCaps()
 	writer.Key("SortName"); writer.Bool(false);
 	writer.Key("RefreshGamePresentation"); writer.Bool(true);
 	writer.Key("Events"); writer.Int(1);
+	writer.Key("NativePanels"); writer.Int(1);
 
 	//	:
 	// add capability info for web client 
