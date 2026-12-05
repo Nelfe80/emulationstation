@@ -29,6 +29,8 @@ public:
 	void setTheme(const std::shared_ptr<ThemeData>& theme);
 	inline const std::shared_ptr<ThemeData>& getTheme() const { return mTheme; }
 
+	virtual bool isExternalSelectionSettled() { return false; }
+	virtual void refreshExternalPresentation(const std::string& changedFile) { refreshDetails(changedFile); }
 	virtual FileData* getCursor() = 0;
 	virtual void setCursor(FileData*) = 0;
 

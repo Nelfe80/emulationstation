@@ -67,6 +67,7 @@ public:
 	void normalizeNextUpdate();
 
 	inline bool isSleeping() const { return mSleeping; }
+	bool isScreenSaverActive() const { return mScreenSaver != nullptr && mScreenSaver->isScreenSaverActive(); }
 	bool getAllowSleep();
 	void setAllowSleep(bool sleep);
 	

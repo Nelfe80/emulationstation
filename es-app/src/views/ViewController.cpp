@@ -34,7 +34,9 @@
 #include "guis/GuiMsgBox.h"
 #include "utils/ThreadPool.h"
 #include <SDL_timer.h>
-#include <unordered_set>
+#include <SDL_video.h>
+#include <utility>
+#include "utils/FileSystemUtil.h"
 #include "TextToSpeech.h"
 #include "VolumeControl.h"
 #include "guis/GuiNetPlay.h"
@@ -464,52 +466,153 @@ void ViewController::onFileChanged(FileData* file, FileChangeType change)
 	}
 }
 
-void ViewController::refreshGamePresentation(FileData* file, const std::string& changedFile)
+bool ViewController::isExternalFrontendReady()
 {
-	refreshGamePresentations({ file }, changedFile);
+	auto window = Renderer::getSDLWindow();
+	return Scripting::externalApiEnabled() && mWindow->peekGui() == this && mCurrentView != nullptr &&
+		!mLockInput && !GuiComponent::isLaunchTransitionRunning && mDeferPlayViewTransitionTo == nullptr &&
+		!isAnimationPlaying(0) && !isAnimationPlaying(3) && FileData::GetRunningGame() == nullptr &&
+		!mWindow->isScreenSaverActive() && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-void ViewController::refreshGamePresentations(const std::vector<FileData*>& files, const std::string& changedFile, bool aliasesOnly)
+std::vector<std::string> ViewController::getExternalSelection()
 {
-	std::unordered_set<FileData*> sources;
-	for (auto file : files)
-		if (file != nullptr && file->getType() == GAME && file->getSourceFileData() != nullptr)
-			sources.insert(file->getSourceFileData());
+	if (!isExternalFrontendReady())
+		return {};
 
-	if (sources.empty())
+	if (mState.viewing == SYSTEM_SELECT)
+	{
+		if (mCurrentView.get() != mSystemListView.get() || mSystemListView == nullptr || !mSystemListView->isExternalSelectionSettled())
+			return {};
+		auto system = mSystemListView->getActiveSystem();
+		return { "systems", system != nullptr ? system->getName() : "", "", "", "" };
+	}
+
+	if (mState.viewing != GAME_LIST)
+		return { "other", "", "", "", "" };
+
+	auto view = dynamic_cast<IGameListView*>(mCurrentView.get());
+	if (view == nullptr || !view->isExternalSelectionSettled())
+		return {};
+
+	auto system = mState.getSystem();
+	if (system == nullptr)
+		return {};
+
+	std::string collection;
+	auto manager = CollectionSystemManager::get();
+	auto bundle = manager != nullptr ? manager->getCustomCollectionsBundle() : nullptr;
+	auto cursor = view->getCursor();
+	auto source = cursor != nullptr && cursor->getType() == GAME ? cursor->getSourceFileData() : nullptr;
+
+	if (system != bundle && system->isCollection())
+		collection = system->getName();
+	else if (system == bundle)
+	{
+		auto simple = dynamic_cast<ISimpleGameListView*>(view);
+		auto folder = simple != nullptr ? simple->getCurrentFolder() : nullptr;
+		if (folder != nullptr && folder->getSystem() != nullptr && folder->getSystem() != bundle && folder->getSystem()->isCollection())
+			collection = folder->getSystem()->getName();
+		if (collection.empty() && source != nullptr && cursor->getSystem() != nullptr && cursor->getSystem() != bundle && cursor->getSystem()->isCollection())
+			collection = cursor->getSystem()->getName();
+	}
+
+	return { "gamelist", system->getName(), collection,
+		source != nullptr ? source->getSystemName() : "",
+		source != nullptr ? source->getPath() : "" };
+}
+
+bool ViewController::matchesExternalSelection(uint64_t sequence)
+{
+	return sequence != 0 && sequence == mExternalSelectionSequence && getExternalSelection() == mExternalSelection;
+}
+
+std::string ViewController::refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence)
+{
+	auto selection = getExternalSelection();
+	if (selection.empty())
+		return "frontend-not-ready";
+	if (selection[0] != "gamelist" || selection[3] != system || selection[4] != path ||
+		(selectionSequence != 0 && !matchesExternalSelection(selectionSequence)))
+		return "selection-changed";
+
+	auto view = dynamic_cast<IGameListView*>(mCurrentView.get());
+	auto source = view->getCursor()->getSourceFileData();
+	std::string changedFile;
+	if (!media.empty())
+	{
+		bool found = false;
+		for (const auto& mdd : MetaDataList::getMDD())
+		{
+			if (mdd.key == media && mdd.type == MD_PATH)
+			{
+				changedFile = source->getMetadata(mdd.id);
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+			return "invalid-media";
+		if (!changedFile.empty())
+			Utils::FileSystem::FileSystemCache::reset(changedFile);
+	}
+	view->refreshExternalPresentation(changedFile);
+	return "";
+}
+
+void ViewController::updateExternalContext()
+{
+	if (!Scripting::externalApiEnabled())
 		return;
 
-	auto refresh = [&](IGameListView* view, SystemData* system)
+	bool ready = isExternalFrontendReady();
+	if (!ready)
 	{
-		if (view == nullptr)
-			return;
-
-		auto matches = [&](FileData* entry)
-		{
-			if (entry == nullptr || entry->getType() != GAME)
-				return false;
-			auto source = entry->getSourceFileData();
-			return sources.count(source) != 0 && (!aliasesOnly || source->getSystem() != system);
-		};
-
-		auto cursor = view->getCursor();
-		if (matches(cursor))
-			view->refreshDetails(changedFile);
-
-		for (auto entry : view->getFileDataEntries())
-			if (entry != cursor && matches(entry))
-				view->refreshEntry(entry, changedFile);
-	};
-
-	auto current = dynamic_cast<IGameListView*>(mCurrentView.get());
-	bool currentVisited = false;
-	for (const auto& entry : mGameListViews)
-	{
-		refresh(entry.second.get(), entry.first);
-		currentVisited = currentVisited || entry.second.get() == current;
+		if (mExternalReady)
+			Scripting::publishEvent("frontend-unavailable");
+		mExternalReady = false;
+		mExternalPendingSelection.clear();
+		return;
 	}
-	if (!currentVisited && current != nullptr)
-		refresh(current, mState.viewing == GAME_LIST ? mState.getSystem() : nullptr);
+
+	if (!mExternalReady || mExternalLaunchTransition)
+	{
+		Scripting::publishEvent("frontend-ready");
+		mExternalReady = true;
+		mExternalLaunchTransition = false;
+	}
+
+	auto selection = getExternalSelection();
+	if (selection.empty())
+	{
+		mExternalPendingSelection.clear();
+		return;
+	}
+
+	if (selection == mExternalSelection)
+	{
+		mExternalPendingSelection.clear();
+		return;
+	}
+
+	auto now = std::chrono::steady_clock::now();
+	if (selection != mExternalPendingSelection)
+	{
+		mExternalPendingSelection = std::move(selection);
+		mExternalSelectionSince = now;
+		return;
+	}
+
+	if (now - mExternalSelectionSince >= std::chrono::milliseconds(100))
+	{
+		auto sequence = Scripting::publishEvent("frontend-selection", selection);
+		if (sequence != 0)
+		{
+			mExternalSelection = std::move(selection);
+			mExternalSelectionSequence = sequence;
+			mExternalPendingSelection.clear();
+		}
+	}
 }
 
 bool ViewController::doLaunchGame(FileData* game, LaunchGameOptions options)
@@ -1121,34 +1224,6 @@ void ViewController::update(int deltaTime)
 		playViewTransition(false); 
 	}
 
-	if (!Scripting::externalApiEnabled())
-		return;
-
-	if (mState.viewing == GAME_LIST || mState.viewing == SYSTEM_SELECT)
-	{
-		auto list = dynamic_cast<IGameListView*>(mCurrentView.get());
-		auto system = mState.viewing == SYSTEM_SELECT ? getSelectedSystem() : mState.getSystem();
-		auto cursor = mState.viewing == GAME_LIST && list != nullptr ? list->getCursor() : nullptr;
-		auto source = cursor != nullptr && cursor->getType() == GAME ? cursor->getSourceFileData() : nullptr;
-		std::vector<std::string> selection = {
-			mState.viewing == GAME_LIST ? "gamelist" : "systems",
-			system != nullptr ? system->getName() : "",
-			cursor != nullptr && cursor->getSystem() != nullptr && cursor->getSystem()->isCollection() ? cursor->getSystem()->getName() : "",
-			source != nullptr ? source->getSystemName() : "",
-			source != nullptr ? source->getPath() : ""
-		};
-
-		if (selection != mExternalSelection)
-		{
-			mExternalSelection = selection;
-			Scripting::publishEvent("frontend-selection", selection);
-		}
-	}
-
-	if (mExternalLaunchTransition && !GuiComponent::isLaunchTransitionRunning)
-		Scripting::publishEvent("frontend-ready");
-
-	mExternalLaunchTransition = GuiComponent::isLaunchTransitionRunning;
 }
 
 void ViewController::render(const Transform4x4f& parentTrans)

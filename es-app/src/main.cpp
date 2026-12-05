@@ -868,7 +868,11 @@ int main(int argc, char* argv[])
 		if(deltaTime < 0)
 			deltaTime = 1000;
 
-		TRYCATCH("Window.update" ,window.update(deltaTime))	
+		TRYCATCH("Window.update" ,window.update(deltaTime))
+		if (Scripting::externalApiEnabled() && ViewController::hasInstance())
+		{
+			TRYCATCH("External frontend state", ViewController::get()->updateExternalContext())
+		}	
 		TRYCATCH("Window.render", window.render())
 
 		int fpsLimit = Settings::FpsLimit();

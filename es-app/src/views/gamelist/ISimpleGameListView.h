@@ -23,6 +23,7 @@ public:
 	// Called whenever the theme changes.
 	virtual void onThemeChanged(const std::shared_ptr<ThemeData>& theme);
 
+	void refreshExternalPresentation(const std::string& changedFile) override { refreshDetails(changedFile); updateThemeExtrasBindings(); }
 	virtual FileData* getCursor() = 0;
 	virtual void setCursor(FileData*) = 0;
 	virtual int getCursorIndex() =0; 

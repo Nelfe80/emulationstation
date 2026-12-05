@@ -895,52 +895,35 @@ void HttpServerThread::run()
 		if (req.body.size() > 16384 || doc.Parse(req.body.c_str()).HasParseError() || !doc.IsObject() ||
 			!doc.HasMember("system") || !doc["system"].IsString() ||
 			!doc.HasMember("path") || !doc["path"].IsString() ||
-			(doc.HasMember("media") && !doc["media"].IsString()))
+			(doc.HasMember("media") && !doc["media"].IsString()) ||
+			(doc.HasMember("selectionSequence") && !doc["selectionSequence"].IsUint64()))
 		{
 			res.status = 400;
 			return;
 		}
 
-		std::string systemName = doc["system"].GetString();
-		std::string path = doc["path"].GetString();
-		std::string media = doc.HasMember("media") ? doc["media"].GetString() : "";
-		if (systemName.empty() || path.empty())
+		std::string systemName(doc["system"].GetString(), doc["system"].GetStringLength());
+		std::string path(doc["path"].GetString(), doc["path"].GetStringLength());
+		std::string media = doc.HasMember("media") ? std::string(doc["media"].GetString(), doc["media"].GetStringLength()) : "";
+		uint64_t sequence = doc.HasMember("selectionSequence") ? doc["selectionSequence"].GetUint64() : 0;
+		if (systemName.empty() || path.empty() || systemName.size() > 160 || path.size() > 8192 || media.size() > 80 ||
+			systemName.find('\0') != std::string::npos || path.find('\0') != std::string::npos || media.find('\0') != std::string::npos)
 		{
 			res.status = 400;
 			return;
 		}
 
-		mWindow->postToUiThread([systemName, path, media]()
+		postPanelCommand(mWindow, path, [systemName, path, media, sequence]() -> std::string
 		{
-			auto system = SystemData::getSystem(systemName);
-			if (system == nullptr || system->getRootFolder() == nullptr || !ViewController::hasInstance())
-			{
-				Scripting::publishEvent("refresh-rejected", { systemName, path, "system-not-found" });
-				return;
-			}
-
-			auto game = system->getRootFolder()->FindByPath(path);
-			if (game == nullptr || game->getType() != GAME)
-			{
-				Scripting::publishEvent("refresh-rejected", { systemName, path, "game-not-found" });
-				return;
-			}
-
-			std::string changedFile;
-			if (!media.empty())
-			{
-				for (const auto& mdd : MetaDataList::getMDD())
-					if (mdd.key == media && mdd.type == MD_PATH)
-						changedFile = game->getMetadata(mdd.id);
-				if (!changedFile.empty())
-					Utils::FileSystem::FileSystemCache::reset(changedFile);
-			}
-
-			ViewController::get()->refreshGamePresentation(game, changedFile);
-			Scripting::publishEvent("refresh-completed", { systemName, path, media });
-		});
-
-		res.status = 202;
+			if (!ViewController::hasInstance())
+				return "frontend-not-ready";
+			auto result = ViewController::get()->refreshExternalSelection(systemName, path, media, sequence);
+			if (result.empty())
+				Scripting::publishEvent("refresh-completed", { systemName, path, media });
+			else
+				Scripting::publishEvent("refresh-rejected", { systemName, path, result });
+			return result;
+		}, res);
 	});
 
 	mHttpServer->Get("/reloadgames", [this](const httplib::Request& req, httplib::Response& res)

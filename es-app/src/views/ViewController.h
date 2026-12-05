@@ -8,6 +8,8 @@
 #include <vector>
 #include <functional>
 #include <future>
+#include <chrono>
+#include <cstdint>
 
 class IGameListView;
 class ISimpleGameListView;
@@ -61,8 +63,10 @@ public:
 	void ReloadAndGoToStart();
 
 	void onFileChanged(FileData* file, FileChangeType change);
-	void refreshGamePresentation(FileData* file, const std::string& changedFile = "");
-	void refreshGamePresentations(const std::vector<FileData*>& files, const std::string& changedFile = "", bool aliasesOnly = false);
+	bool isExternalFrontendReady();
+	bool matchesExternalSelection(uint64_t sequence);
+	void updateExternalContext();
+	std::string refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence);
 
 	// Plays a nice launch effect and launches the game at the end of it.
 	// Once the game terminates, plays a return effect.
@@ -129,6 +133,7 @@ private:
 	void promptMissingBios(FileData* game, LaunchGameOptions options, Vector3f center, Vector2f targetSize);
 	int getSystemId(SystemData* system);
 	void changeVolume(int increment);
+	std::vector<std::string> getExternalSelection();
 
 	std::shared_ptr<GuiComponent> mCurrentView;
 	std::map< SystemData*, std::shared_ptr<IGameListView> > mGameListViews;
@@ -140,6 +145,10 @@ private:
 	std::shared_ptr<GuiComponent>	mDeferPlayViewTransitionTo;
 	State mState;
 	std::vector<std::string> mExternalSelection;
+	std::vector<std::string> mExternalPendingSelection;
+	std::chrono::steady_clock::time_point mExternalSelectionSince;
+	uint64_t mExternalSelectionSequence = 0;
+	bool mExternalReady = false;
 	bool mExternalLaunchTransition = false;
 };
 

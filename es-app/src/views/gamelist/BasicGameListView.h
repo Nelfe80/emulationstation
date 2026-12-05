@@ -9,6 +9,7 @@ class BasicGameListView : public ISimpleGameListView, public ILongMouseClickEven
 {
 public:
 	BasicGameListView(Window* window, FolderData* root);
+	bool isExternalSelectionSettled() override { return !mList.isScrolling() && mList.getScrollingVelocity() == 0; }
 
 	// Called when a FileData* is added, has its metadata changed, or is removed
 	virtual void onFileChanged(FileData* file, FileChangeType change);

@@ -16,6 +16,7 @@ class GridGameListView : public ISimpleGameListView, public ILongMouseClickEvent
 public:
 	void refreshDetails(const std::string& changedFile = "") override;
 	void refreshEntry(FileData* entry, const std::string& changedFile = "") override;
+	bool isExternalSelectionSettled() override { return !mGrid.isScrolling() && mGrid.getScrollingVelocity() == 0; }
 
 	GridGameListView(Window* window, FolderData* root, const std::shared_ptr<ThemeData>& theme, std::string customThemeName = "", Vector2f gridSize = Vector2f(0,0));
 

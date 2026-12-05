@@ -42,6 +42,7 @@ public:
 	void reloadTheme(SystemData* system);
 
 	SystemData* getActiveSystem();
+	bool isExternalSelectionSettled() { return mCarousel.size() > 0 && mCarousel.getScrollingVelocity() == 0; }
 
 	// GuiComponent overrides
 	virtual void onShow() override;
