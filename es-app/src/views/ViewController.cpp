@@ -249,19 +249,9 @@ void ViewController::goToGameList(SystemData* system, bool forceImmediate)
 
 	if (system->isCollection())
 	{
-		SystemData* bundle = CollectionSystemManager::get()->getCustomCollectionsBundle();
-		if (bundle != nullptr)
-		{
-			for (auto child : bundle->getRootFolder()->getChildren())
-			{
-				if (child->getType() == FOLDER && child->getName() == system->getName())
-				{
-					collectionFolder = (FolderData*)child;
-					destinationSystem = bundle;
-					break;
-				}
-			}
-		}
+		destinationSystem = CollectionSystemManager::get()->getSystemToView(system);
+		if (destinationSystem != system)
+			collectionFolder = system->getRootFolder();
 	}
 
 	std::shared_ptr<IGameListView> view = getGameListView(destinationSystem);
@@ -468,8 +458,13 @@ void ViewController::onFileChanged(FileData* file, FileChangeType change)
 
 bool ViewController::isExternalFrontendReady()
 {
+	return mWindow->peekGui() == this && isExternalViewReady();
+}
+
+bool ViewController::isExternalViewReady()
+{
 	auto window = Renderer::getSDLWindow();
-	return Scripting::externalApiEnabled() && mWindow->peekGui() == this && mCurrentView != nullptr &&
+	return Scripting::externalApiEnabled() && mCurrentView != nullptr &&
 		!mLockInput && !GuiComponent::isLaunchTransitionRunning && mDeferPlayViewTransitionTo == nullptr &&
 		!isAnimationPlaying(0) && !isAnimationPlaying(3) && FileData::GetRunningGame() == nullptr &&
 		!mWindow->isScreenSaverActive() && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
@@ -477,7 +472,14 @@ bool ViewController::isExternalFrontendReady()
 
 std::vector<std::string> ViewController::getExternalSelection()
 {
-	if (!isExternalFrontendReady())
+	if (mWindow->peekGui() != this)
+		return {};
+	return getExternalViewSelection();
+}
+
+std::vector<std::string> ViewController::getExternalViewSelection()
+{
+	if (!isExternalViewReady())
 		return {};
 
 	if (mState.viewing == SYSTEM_SELECT)
@@ -525,6 +527,224 @@ std::vector<std::string> ViewController::getExternalSelection()
 	return { "gamelist", system->getName(), collection,
 		source != nullptr ? source->getSystemName() : "",
 		source != nullptr ? source->getPath() : "" };
+}
+
+// Look up the ROM in the loaded catalogue. A collection entry and a grouped
+// system's virtual folder can both have paths that also occur in another system.
+static FileData* findExternalGame(FolderData* root, SystemData* sourceSystem, const std::string& path)
+{
+	for (auto file : root->getChildren())
+	{
+		if (file->getType() == FOLDER)
+		{
+			auto found = findExternalGame(static_cast<FolderData*>(file), sourceSystem, path);
+			if (found)
+				return found;
+		}
+		else if (file->matchesSourceGame(sourceSystem, path))
+			return file;
+	}
+	return nullptr;
+}
+
+static SystemData* findExternalCollection(const std::string& name, SystemData*& viewSystem)
+{
+	auto manager = CollectionSystemManager::get();
+	auto bundle = manager ? manager->getCustomCollectionsBundle() : nullptr;
+	for (auto system : SystemData::sSystemVector)
+	{
+		if (system->isCollection() && system != bundle && system->getName() == name)
+		{
+			viewSystem = system;
+			return system;
+		}
+	}
+	if (bundle)
+	{
+		for (auto folder : bundle->getRootFolder()->getChildren())
+		{
+			auto system = folder->getSystem();
+			if (folder->getType() == FOLDER && system->getName() == name)
+			{
+				viewSystem = bundle;
+				return system;
+			}
+		}
+	}
+	return nullptr;
+}
+
+// A grouped physical system appears as a virtual folder in its parent's list.
+static FolderData* externalGroupFolder(const std::vector<FileData*>& rows, SystemData* childSystem)
+{
+	for (auto row : rows)
+		if (row->getType() == FOLDER && row->getSystem() == childSystem && static_cast<FolderData*>(row)->isVirtualStorage() &&
+			row->getPath() == childSystem->getRootFolder()->getPath())
+			return static_cast<FolderData*>(row);
+	return nullptr;
+}
+
+// Follow only the requested game's ancestors. At every level ES can hide a
+// folder or promote its ROM into the parent list (flat/single-game folders).
+static bool findExternalGameRows(ExternalGameTarget& target, SystemData* logicalSystem)
+{
+	auto root = target.viewSystem->getRootFolder();
+	auto logicalRoot = logicalSystem->getRootFolder();
+	std::vector<FolderData*> ancestors;
+	for (auto folder = target.entry->getParent(); folder && folder != logicalRoot; folder = folder->getParent())
+		ancestors.push_back(folder);
+	if (logicalSystem != target.viewSystem)
+		ancestors.push_back(logicalSystem->isCollection() ? logicalRoot : externalGroupFolder(root->getChildren(), logicalSystem));
+
+	auto folder = root;
+	while (folder)
+	{
+		auto rows = folder->getChildrenListToDisplay();
+		if (std::find(rows.begin(), rows.end(), target.entry) != rows.end())
+		{
+			target.siblings = std::move(rows);
+			return true;
+		}
+		if (ancestors.empty())
+			return false;
+		folder = ancestors.back();
+		ancestors.pop_back();
+		if (!folder || std::find(rows.begin(), rows.end(), folder) == rows.end())
+			return false;
+		target.folders.push(folder);
+	}
+	return false;
+}
+
+std::string ViewController::resolveExternalGame(const std::string& system, const std::string& path,
+	const std::string& collection, const std::string& view, ExternalGameTarget& target)
+{
+	target = {};
+	// Even below an invitation the controller must own a normal, settled view.
+	// A search popup or an underlying transition cannot host the destination.
+	auto current = getExternalViewSelection();
+	if (current.empty() || (current[0] != "systems" && current[0] != "gamelist"))
+		return "frontend-not-ready";
+
+	auto source = SystemData::getSystem(system);
+	if (!source || source->isCollection())
+		return "system-not-found";
+
+	if (path.empty())
+	{
+		target.viewSystem = view == "gamelist" ? source->getParentGroupSystem() : source;
+		if (!target.viewSystem->getTheme() || getSystemId(target.viewSystem) < 0)
+			return "system-not-visible";
+		if (view == "gamelist")
+		{
+			target.selection = { "gamelist", target.viewSystem->getName(), "" };
+			if (target.viewSystem != source)
+			{
+				auto rows = target.viewSystem->getRootFolder()->getChildrenListToDisplay();
+				auto folder = externalGroupFolder(rows, source);
+				if (!folder)
+					return "system-not-visible";
+				target.folders.push(folder);
+				target.selection.push_back(source->getName());
+			}
+		}
+		else
+			target.selection = { "systems", source->getName(), "", "", "" };
+		return {};
+	}
+
+	auto rom = Utils::FileSystem::getGenericPath(path);
+	if (rom.empty())
+		return "game-not-found";
+	if (rom.front() != '/' && !Utils::FileSystem::isAbsolute(rom))
+	{
+		if (rom.compare(0, 2, "./") == 0)
+			rom.erase(0, 2);
+		rom = Utils::FileSystem::getGenericPath(Utils::FileSystem::combine(source->getStartPath(), rom));
+	}
+	auto game = findExternalGame(source->getRootFolder(), source, rom);
+	if (!game)
+		return "game-not-found";
+
+	target.viewSystem = source->getParentGroupSystem();
+	target.entry = game;
+	auto logical = source;
+	if (!collection.empty())
+	{
+		logical = findExternalCollection(collection, target.viewSystem);
+		if (!logical)
+			return "collection-not-found";
+		target.entry = findExternalGame(logical->getRootFolder(), source, rom);
+		if (!target.entry)
+			return "game-not-in-collection";
+	}
+
+	if (!target.viewSystem->getTheme() || getSystemId(target.viewSystem) < 0)
+		return "game-not-visible";
+
+	if (!findExternalGameRows(target, logical))
+		return "game-not-visible";
+
+	target.selection = { "gamelist", target.viewSystem->getName(), collection, source->getName(), game->getPath() };
+	return {};
+}
+
+std::string ViewController::navigateExternalGame(const ExternalGameTarget& target)
+{
+	auto current = getExternalSelection();
+	if (current.empty() || (current[0] != "systems" && current[0] != "gamelist"))
+		return "frontend-not-ready";
+
+	if (target.selection[0] == "systems")
+	{
+		if (current != target.selection)
+			goToSystemView(target.viewSystem, true);
+		return {};
+	}
+
+	auto view = std::dynamic_pointer_cast<ISimpleGameListView>(getGameListView(target.viewSystem));
+	if (!view)
+		return "frontend-not-ready";
+	if (target.entry)
+	{
+		view->selectExternalGame(target.entry, target.folders, target.siblings);
+		if (view->getCursor() != target.entry)
+			return "selection-changed";
+	}
+	else
+		view->showExternalFolder(target.folders);
+
+	if (mCurrentView.get() != view.get())
+		goToGameList(target.viewSystem, true);
+	return {};
+}
+
+uint64_t ViewController::settledExternalSelectionSequence(const std::vector<std::string>& expected)
+{
+	if (expected.empty() || !matchesExternalSelection(mExternalSelectionSequence))
+		return 0;
+	// The fourth field of a folder target identifies a grouped system. Its
+	// root may contain only subfolders, so the selected ROM cannot identify it.
+	const bool groupedFolder = expected.size() == 4;
+	size_t fields = groupedFolder ? 3 : expected.size();
+	if (fields > mExternalSelection.size() || !std::equal(expected.begin(), expected.begin() + fields, mExternalSelection.begin()))
+		return 0;
+	if (groupedFolder)
+	{
+		auto view = dynamic_cast<ISimpleGameListView*>(mCurrentView.get());
+		auto folder = view ? view->getCurrentFolder() : nullptr;
+		if (!folder || !folder->isVirtualStorage() || folder->getSystem()->getName() != expected[3] ||
+			folder->getPath() != folder->getSystem()->getRootFolder()->getPath())
+			return 0;
+	}
+	return mExternalSelectionSequence;
+}
+
+FileData* ViewController::settledExternalGame(const std::vector<std::string>& expected)
+{
+	if (expected.size() != 5 || expected[0] != "gamelist" || expected[4].empty() || !settledExternalSelectionSequence(expected))
+		return nullptr;
+	return static_cast<IGameListView*>(mCurrentView.get())->getCursor();
 }
 
 bool ViewController::matchesExternalSelection(uint64_t sequence)

@@ -28,6 +28,53 @@ When the player opens a game's options, ES publishes `game-options-opened [syste
 
 The menu initially retains controller input. Press toward the dock to enter it. At the outer edge of its root view, press toward the menu to return. Nested views consume Back before the root. `game-options-focus [menuInstance, menu|panel]` reports ownership. Closing the host menu also closes its dock. When the dock is opened directly from the game list, it takes focus immediately.
 
+## Navigate to a view before opening a panel
+
+A local client can send one `POST /navigate` request after accepting an invitation. Check that `GET /caps` advertises `FrontendNavigation: 1`. Send a UTF-8 JSON body of up to 64 KiB. ES selects the view through its own system and game lists. The client does not need the theme's navigation axis or the distance from the current cursor.
+
+| Destination | Request body |
+| --- | --- |
+| Select a system in the carousel | `{"system":"megadrive"}` (equivalent to `"view":"system"`) |
+| Open that system's game list | `{"system":"megadrive","view":"gamelist"}` |
+| Select a game in its home system | `{"system":"megadrive","path":"./Example.bin"}` |
+| Select the same game inside Favorites | `{"system":"megadrive","collection":"favorites","path":"./Example.bin"}` |
+
+Use ES internal system and collection names. With a game, `system` identifies its source system even when the requested list is a collection. Use its exact ROM path as reported by ES, or a path relative to the system’s ROM directory. An item missing from the requested collection produces an error. The carousel form requires the system’s own visible tile. The game-list form opens the system’s root, or its visible folder inside a grouped system. Without a path, ES chooses the highlighted entry.
+
+For example, this request takes a player to a game in a collection, then shows its invitation panel. The application supplies the actual room details, ROM path and collection name.
+
+```json
+{
+  "system": "megadrive",
+  "collection": "favorites",
+  "path": "./Example.bin",
+  "panel": {
+    "id": "room.42",
+    "title": "Multiplayer room",
+    "dock": "left",
+    "view": {
+      "id": "players",
+      "type": "list",
+      "children": [{"id": "host", "type": "row", "label": "Host", "cells": ["Ready"]}]
+    }
+  }
+}
+```
+
+If the player accepted inside an existing native panel, include `"fromPanel":{"id":"invitations","instance":123}` using the sequence of that panel's own `panel-opened` event. ES checks the active source and the destination before dismissing that panel. A different open dialog retains control. For a dock attached to the target game's native options menu, include `"openGameMenu":true` with a game and a docked panel. By default the panel opens on the displayed game list. Omit `panel` for navigation alone. The destination panel’s `selectionSequence` and `gameMenuInstance` are assigned by ES.
+
+Subscribe to `/events` with its current epoch and cursor before posting. After HTTP 202, match the returned `requestId` to `command-result [requestId, "navigate", target, error]`, where `target` is the supplied path or, for a system-only request, the system name. Success comes after the intended view has settled and been drawn and any requested panel has opened. `navigation-completed` supplies the actual selection (view, displayed system, collection, source system and path) followed by its sequence. This confirmation also works when the target was already selected. The panel retains its own instance ID for later updates or closing. The command selects the game without launching it.
+
+| Result | Meaning for the caller |
+| --- | --- |
+| HTTP 400 | Check the JSON fields. A collection requires a game path. A native options menu requires a game and a docked panel. |
+| `system-not-found`, `system-not-visible`, `collection-not-found` | The requested system, carousel entry or collection is unavailable in this frontend. |
+| `game-not-found`, `game-not-in-collection`, `game-not-visible` | Check the source system, exact ROM path, collection membership and active filters. |
+| `source-panel-changed`, `frontend-not-ready` | The invitation instance is stale, or the frontend cannot currently navigate. Keep the player's current UI in control. |
+| `navigation-busy`, `navigation-interrupted`, `navigation-timeout` | Another command is in progress, the user or frontend changed context, or the requested selection failed to settle. Recheck the current state before issuing another command. |
+
+When wiring APIExpose, `GotoSystemAsync` can use the carousel form and `GotoGameAsync` can use the exact game form. In the invitation handler, send the accepted room's destination and panel together. If acceptance came from a native ES panel action, carry the originating panel’s ID and instance into `fromPanel`. Treat the matching successful `command-result` as the end of the operation. The [navigation smoke test](navigation_smoke.py) exercises this sequence on a disposable catalogue.
+
 ## Describe the view
 
 | Type | Children and presentation |

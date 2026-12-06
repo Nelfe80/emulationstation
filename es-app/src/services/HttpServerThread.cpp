@@ -16,6 +16,7 @@
 #include <rapidjson/document.h>
 #include "Scripting.h"
 #include "guis/GuiExternalPanel.h"
+#include "services/ExternalNavigation.h"
 #include <atomic>
 #include <chrono>
 #include <unordered_map>
@@ -199,7 +200,8 @@ static bool readExternalInstance(const httplib::Request& req, uint64_t& instance
 	return instance != 0;
 }
 
-static void postExternalCommand(Window* window, const std::string& operation, const std::string& id, const std::function<std::string()>& command, httplib::Response& res)
+static void queueExternalCommand(Window* window, const std::string& operation, const std::string& id,
+	const std::function<void(const std::string&)>& dispatch, httplib::Response& res)
 {
 	if (pendingExternalCommands.fetch_add(1) >= 32)
 	{
@@ -212,18 +214,16 @@ static void postExternalCommand(Window* window, const std::string& operation, co
 	auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	try
 	{
-		window->postToUiThread([requestId, operation, id, command, deadline]()
+		window->postToUiThread([requestId, operation, id, dispatch, deadline]()
 		{
 			--pendingExternalCommands;
-			std::string error;
 			if (std::chrono::steady_clock::now() > deadline)
-				error = "expired";
-			else
 			{
-				try { error = command(); }
-				catch (...) { error = "internal-error"; }
+				Scripting::publishEvent("command-result", { requestId, operation, id, "expired" });
+				return;
 			}
-			Scripting::publishEvent("command-result", { requestId, operation, id, error });
+			try { dispatch(requestId); }
+			catch (...) { Scripting::publishEvent("command-result", { requestId, operation, id, "internal-error" }); }
 		}, nullptr, false);
 	}
 	catch (...)
@@ -234,6 +234,62 @@ static void postExternalCommand(Window* window, const std::string& operation, co
 	}
 	res.set_content("{\"requestId\":\"" + requestId + "\"}", "application/json");
 	res.status = 202;
+}
+
+static void postExternalCommand(Window* window, const std::string& operation, const std::string& id,
+	const std::function<std::string()>& command, httplib::Response& res)
+{
+	queueExternalCommand(window, operation, id, [operation, id, command](const std::string& requestId) {
+		auto error = command();
+		Scripting::publishEvent("command-result", { requestId, operation, id, error });
+	}, res);
+}
+
+static bool readNavigationRequest(const std::string& body, ExternalNavigationRequest& target)
+{
+	using ExternalPanelSchema::fields;
+	using ExternalPanelSchema::stringField;
+
+	rapidjson::Document doc;
+	if (body.size() > 65536 || body.find('\0') != std::string::npos ||
+		doc.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body.c_str()).HasParseError() ||
+		!fields(doc, { "view", "system", "collection", "path", "fromPanel", "panel", "openGameMenu" }) ||
+		!stringField(doc, "system", target.system, 160, true) ||
+		!stringField(doc, "collection", target.collection, 160) || !stringField(doc, "path", target.path, 8192))
+		return false;
+
+	target.view = target.path.empty() ? "system" : "gamelist";
+	if (!stringField(doc, "view", target.view, 16) || (target.view != "system" && target.view != "gamelist") ||
+		(target.view == "system" && !target.path.empty()) || (!target.collection.empty() && target.path.empty()) ||
+		(doc.HasMember("path") && target.path.empty()) || (doc.HasMember("collection") && target.collection.empty()))
+		return false;
+
+	if (doc.HasMember("fromPanel"))
+	{
+		const auto& source = doc["fromPanel"];
+		if (!fields(source, { "id", "instance" }) || !stringField(source, "id", target.sourcePanel, 80, true) ||
+			!GuiExternalPanel::validId(target.sourcePanel) || !source.HasMember("instance") ||
+			!source["instance"].IsUint64() || source["instance"].GetUint64() == 0)
+			return false;
+		target.sourceInstance = source["instance"].GetUint64();
+	}
+	if (doc.HasMember("panel"))
+	{
+		auto panel = std::make_shared<ExternalPanelDefinition>();
+		if (!GuiExternalPanel::readDefinition(doc["panel"], *panel) ||
+			panel->selectionSequence != 0 || panel->gameMenuInstance != 0)
+			return false;
+		target.panel = panel;
+	}
+	if (doc.HasMember("openGameMenu"))
+	{
+		if (!doc["openGameMenu"].IsBool())
+			return false;
+		target.openGameMenu = doc["openGameMenu"].GetBool();
+		if (target.openGameMenu && (target.path.empty() || !target.panel || target.panel->dock.empty()))
+			return false;
+	}
+	return true;
 }
 
 void HttpServerThread::run()
@@ -908,6 +964,23 @@ void HttpServerThread::run()
 	});
 
 	
+	mHttpServer->Post("/navigate", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (!isExternalApiAllowed(req, res))
+			return;
+		ExternalNavigationRequest target;
+		if (!readNavigationRequest(req.body, target))
+		{
+			res.status = 400;
+			return;
+		}
+		auto window = mWindow;
+		const std::string id = target.path.empty() ? target.system : target.path;
+		queueExternalCommand(window, "navigate", id, [window, target](const std::string& requestId) {
+			ExternalNavigation::start(window, requestId, target);
+		}, res);
+	});
+
 	mHttpServer->Post("/refreshgame", [this](const httplib::Request& req, httplib::Response& res)
 	{
 		if (!isExternalApiAllowed(req, res))

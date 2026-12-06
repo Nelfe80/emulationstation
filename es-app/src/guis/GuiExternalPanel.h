@@ -20,6 +20,7 @@ struct ExternalPanelItem
 };
 
 class ExternalPanelBrowser;
+class GuiGameOptions;
 
 struct ExternalPanelSnapshot
 {
@@ -66,8 +67,11 @@ public:
 
 	static bool validId(const std::string& id);
 	static bool parseDefinition(const std::string& body, ExternalPanelDefinition& definition);
+	static bool readDefinition(const rapidjson::Value& object, ExternalPanelDefinition& definition);
 	static bool parsePatch(const std::string& body, ExternalPanelPatch& patch);
 
+	static std::string checkNavigationSource(Window* window, const std::string& id, uint64_t instance, GuiGameOptions*& host);
+	static std::string checkDefinition(Window* window, const ExternalPanelDefinition& definition, GuiComponent* replacing = nullptr);
 	static std::string open(Window* window, const ExternalPanelDefinition& definition);
 	static std::string patch(Window* window, const std::string& id, uint64_t instance, const ExternalPanelPatch& patch);
 	static std::string close(Window* window, const std::string& id, uint64_t instance);

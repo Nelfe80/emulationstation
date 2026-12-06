@@ -8,6 +8,7 @@
 #include "math/Vector2f.h"
 #include "math/Vector2i.h"
 #include <memory>
+#include <cstdint>
 #include <functional>
 
 class FileData;
@@ -55,6 +56,7 @@ public:
 	void removeGui(GuiComponent* gui);
 	GuiComponent* peekGui();
 	GuiComponent* getGuiBelow(GuiComponent* gui) const;
+	uint64_t getInteractionSequence() const { return mInteractionSequence; }
 	inline int getGuiStackSize() { return (int)mGuiStack.size(); }
 
 	void textInput(const char* text);
@@ -149,6 +151,8 @@ private:
 
 	std::vector<GuiComponent*> mScreenExtras;
 	std::vector<GuiComponent*> mGuiStack;
+	// Advances for input presses and stack changes, including transient modals.
+	uint64_t mInteractionSequence = 0;
 
 	struct NotificationMessage
 	{
