@@ -212,6 +212,9 @@ msgstr ""
 msgid "BACK"
 msgstr ""
 
+msgid "HOLD"
+msgstr ""
+
 msgid "SAVESTATES (HOLD)"
 msgstr ""
 

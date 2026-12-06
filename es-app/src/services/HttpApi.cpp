@@ -492,7 +492,10 @@ std::string HttpApi::getCaps()
 	{
 		writer.Key("RefreshGamePresentation"); writer.Bool(true);
 		writer.Key("Events"); writer.Int(2);
-		writer.Key("NativePanels"); writer.Int(2);
+		writer.Key("NativePanels"); writer.Int(3);
+		writer.Key("DockedPanel"); writer.Bool(true);
+		writer.Key("DynamicComponentTree"); writer.Bool(true);
+		writer.Key("InputActionMap"); writer.Bool(true);
 	}
 
 	//	:

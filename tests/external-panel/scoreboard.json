@@ -1,0 +1,49 @@
+{
+  "id": "scoreboard",
+  "title": "Scoreboard",
+  "dock": "left",
+  "widthPercent": 44,
+  "leaseSeconds": 30,
+  "focusId": "player.ada",
+  "view": {
+    "id": "pages",
+    "type": "tabs",
+    "children": [
+      {
+        "id": "scores",
+        "type": "tab",
+        "label": "Rankings",
+        "children": [
+          {
+            "id": "scores.list",
+            "type": "list",
+            "cells": ["Player", "Score"],
+            "children": [
+              {"id": "player.ada", "type": "row", "cells": ["Ada", "5200"]},
+              {"id": "player.sam", "type": "row", "cells": ["Sam", "4800"]}
+            ]
+          }
+        ]
+      },
+      {
+        "id": "seats",
+        "type": "tab",
+        "label": "Players",
+        "children": [
+          {
+            "id": "seats.grid",
+            "type": "grid",
+            "columns": 2,
+            "children": [
+              {"id": "seat.1", "type": "card", "label": "Ada", "cells": ["Ready"]},
+              {"id": "seat.2", "type": "card", "label": "Empty", "enabled": false}
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {"id": "follow", "scope": "scores", "button": "x", "gesture": "press", "label": "Follow"}
+  ]
+}

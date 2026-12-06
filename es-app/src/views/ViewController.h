@@ -65,6 +65,7 @@ public:
 	void onFileChanged(FileData* file, FileChangeType change);
 	bool isExternalFrontendReady();
 	bool matchesExternalSelection(uint64_t sequence);
+	uint64_t externalSelectionForGame(FileData* game);
 	void updateExternalContext();
 	std::string refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence);
 

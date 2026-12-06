@@ -214,6 +214,9 @@ msgstr "CHOISIR"
 msgid "BACK"
 msgstr "RETOUR"
 
+msgid "HOLD"
+msgstr "MAINTENIR"
+
 msgid "SAVESTATES (HOLD)"
 msgstr "SAUVEGARDES D'ÉTAT (MAINTENU)"
 

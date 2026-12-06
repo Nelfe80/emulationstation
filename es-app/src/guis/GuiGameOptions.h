@@ -24,6 +24,14 @@ public:
 
 	void close();
 
+	uint64_t getExternalInstance() const { return mExternalInstance; }
+	bool matchesExternalSelection(uint64_t sequence) const { return sequence != 0 && sequence == mSelectionSequence; }
+	void attachExternalDock(GuiComponent* dock, const std::string& side, int widthPercent);
+	void detachExternalDock(GuiComponent* dock);
+	bool focusGameMenu(GuiComponent* dock);
+	bool ownsDockInput(const GuiComponent* dock) const { return mDock == dock && mMenuFocused; }
+	bool routeDockInput(GuiComponent* dock, InputConfig* config, Input input);
+
 	virtual bool hitTest(int x, int y, Transform4x4f& parentTransform, std::vector<GuiComponent*>* pResult = nullptr) override;
 	virtual bool onMouseClick(int button, bool pressed, int x, int y);
 
@@ -37,6 +45,13 @@ private:
 	void deleteCollection();
 
 	MenuComponent mMenu;
+	GuiComponent* mDock = nullptr;
+	uint64_t mExternalInstance = 0;
+	uint64_t mSelectionSequence = 0;
+	bool mMenuFocused = false;
+	std::string mDockSide;
+	Vector2f mOriginalMenuSize;
+	Vector3f mOriginalMenuPosition;
 
 	FileData* mGame;
 	SystemData* mSystem;
