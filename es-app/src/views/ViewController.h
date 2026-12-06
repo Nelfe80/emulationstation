@@ -5,6 +5,7 @@
 #include "renderers/Renderer.h"
 #include "FileData.h"
 #include "GuiComponent.h"
+#include "ExternalThemeData.h"
 #include <vector>
 #include <functional>
 #include <future>
@@ -82,8 +83,10 @@ public:
 	std::string navigateExternalGame(const ExternalGameTarget& target);
 	uint64_t settledExternalSelectionSequence(const std::vector<std::string>& expected);
 	FileData* settledExternalGame(const std::vector<std::string>& expected);
+	FileData* gameForExternalScene(uint64_t selectionSequence, GuiComponent* owner);
 	uint64_t externalSelectionForGame(FileData* game);
 	void updateExternalContext();
+	std::string setExternalThemeData(const ExternalThemeData::Values& values, uint64_t selectionSequence);
 	std::string refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence);
 
 	// Plays a nice launch effect and launches the game at the end of it.

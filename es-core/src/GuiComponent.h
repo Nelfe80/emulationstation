@@ -217,6 +217,7 @@ public:
 	virtual bool	onAction(const std::string& action);
 
 	virtual void	updateBindings(IBindable* bindable);
+	virtual void refreshExternalThemeBindings();
 	std::vector<GuiComponent*> enumerateExtraChildrens();
 
 	Vector4f		getClientRect();
@@ -272,6 +273,8 @@ protected:
 	Vector4f	mPadding;
 
 	std::map<std::string, std::string> mBindingExpressions;
+	std::string mExternalTextKey;
+	std::string mExternalVisibleKey;
 	ExtraType mExtraType;
 
 public:

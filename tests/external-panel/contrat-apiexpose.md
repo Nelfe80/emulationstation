@@ -1,6 +1,6 @@
 # Contrat d’intégration optionnelle entre APIExpose et EmulationStation
 
-**Proposition v1 pour APIExpose.** La commande native décrite ici existe sur le fork expérimental d’EmulationStation (ES). Son adoption par RetroBat reste à décider. Une installation existante d’APIExpose doit continuer à démarrer, recevoir des invitations et afficher ses panneaux avec sa version habituelle d’ES. Le déploiement de ce fork et l’activation de son API sont facultatifs. Le splash de démarrage est hors du périmètre de l’intégration.
+**Proposition v1 pour APIExpose.** Les commandes natives décrites ici existent sur le fork expérimental d’EmulationStation (ES). Leur adoption par RetroBat reste à décider. Une installation existante d’APIExpose doit continuer à démarrer, recevoir des invitations et afficher ses panneaux avec sa version habituelle d’ES. Le déploiement de ce fork et l’activation de son API sont facultatifs. Le splash de démarrage est hors du périmètre de l’intégration. Une scène avant une partie s’ouvre à la demande d’APIExpose, après sélection du jeu.
 
 ## Choix du mode pour une installation
 
@@ -21,8 +21,13 @@ Lire localement `GET http://127.0.0.1:1234/caps`. Exiger HTTP 200 avec un objet 
 | Navigation directe avec confirmation | Entiers `FrontendNavigation: 1` et `Events: 2`, puis lecture effective de `GET /events`. |
 | Invitation avec volet latéral, listes ou onglets et actions à la manette | Capacités de navigation ci-dessus, entier `NativePanels: 3` et booléens `DockedPanel: true`, `DynamicComponentTree: true`, `InputActionMap: true`. |
 | Actualisation de la présentation d’un jeu, si utilisée | Booléen `RefreshGamePresentation: true` et journal compatible pour suivre la commande. Cette capacité est indépendante de la navigation. |
+| Notification, badge ou progression pendant la navigation | Entiers `PresentationOverlay: 1` et `Events: 2`. Un overlay laisse les entrées à la vue active. |
+| Scène avant une partie, choix du joueur, libération du lancement ou résultats et revanche | Entiers `PresentationScene: 1` et `Events: 2`. Le client doit pouvoir identifier le jeu sélectionné. Une scène de résultats exige aussi la session ES restaurée. |
+| Données sociales et visibilité intégrées dans le thème | Entiers `ThemeDataBindings: 1` et `Events: 2`. Le thème déclare les clés qu’il affiche. |
 
 Les routes natives sont destinées au service local. Le service dialogue avec ES sur la boucle locale IPv4. Les clients distants continuent d’utiliser les routes publiques d’APIExpose.
+
+Pour une demande avec plusieurs réponses, APIExpose fournit une modale générique et associe chaque identifiant de choix à sa propre action. Le fork expose également les compositions libres, les écrans de résultats et les valeurs dynamiques d’un thème. Le lancement depuis une scène utilise la commande du système configuré dans ES. Les modes qui nécessitent un cœur, un replay ou des options réseau spécifiques conservent leur parcours tant qu’une capacité compatible ne prend pas en charge ces paramètres. [Protocole de présentation et exemples de choix](presentation.md) · [Périmètre d’emulatorLauncher et évolutions envisagées](lancement-retrobat.md)
 
 ## Navigation et identité du jeu
 

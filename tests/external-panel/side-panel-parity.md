@@ -52,6 +52,10 @@ The [navigation fixture](navigation_smoke.py) selected two identically named ROM
 
 The [APIExpose compatibility contract](contrat-apiexpose.md) defines how a future consumer can keep its existing Windows panels and navigation when these capabilities are unavailable.
 
+### Before and after a game
+
+The [presentation contract](presentation.md) covers passive overlays, full-screen scenes and data embedded in a theme. On Linux/X11 the [scene test](presentation_smoke.py) checked that the game list still accepted input under a badge, that Back dismissed the pre-game scene, and that choosing Play waited for the client's explicit launch command. The configured test program recorded the selected ROM and system once per launch, including one rematch from the matching result scene. The [theme test](theme_data_smoke.py) checked rendered text and visibility across changes of selection. The [RetroBat launcher study](lancement-retrobat.md) identifies the additional work for per-session core and netplay choices, replay and capture.
+
 ## Native acceptance run
 
 1. Use a controller with known ES mappings. Record the ES revision, consumer revision, theme, resolution and test data. Start in a game list with a specific game selected.

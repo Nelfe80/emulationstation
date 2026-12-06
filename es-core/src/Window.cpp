@@ -8,6 +8,7 @@
 #include "InputManager.h"
 #include "Log.h"
 #include "Scripting.h"
+#include "ExternalThemeData.h"
 #include <algorithm>
 #include <iomanip>
 #include "guis/GuiInfoPopup.h"
@@ -698,6 +699,13 @@ void Window::resetMenuBackgroundShader()
 
 void Window::render()
 {
+	if (ExternalThemeData::needsRefresh())
+	{
+		for (auto gui : mGuiStack)
+			gui->refreshExternalThemeBindings();
+		for (auto extra : mScreenExtras)
+			extra->refreshExternalThemeBindings();
+	}
 	Transform4x4f transform = Transform4x4f::Identity();
 
 	mRenderedHelpPrompts = false;

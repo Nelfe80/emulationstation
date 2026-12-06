@@ -1,6 +1,8 @@
 # Native external panels
 
-A local application can ask EmulationStation to render a panel, update its contents and report controller actions. Set the ES setting `ExternalFrontendApi` to `true` and enable the HTTP server. On a running instance, query `GET http://127.0.0.1:1234/caps` and check for `NativePanels >= 3`, `DockedPanel`, `DynamicComponentTree` and `InputActionMap`. The experimental API defaults to disabled. The client owns the data, translations and actions. This interface does not start emulators or implement a startup splash.
+A local application can ask EmulationStation to render a panel, update its contents and report controller actions. Set the ES setting `ExternalFrontendApi` to `true` and enable the HTTP server. On a running instance, query `GET http://127.0.0.1:1234/caps` and check for a supported panel version (currently `NativePanels: 3`), `Events: 2` and the features your client needs. Structured docked panels use `DockedPanel`, `DynamicComponentTree` and `InputActionMap`. The experimental API defaults to disabled. The client owns the data, translations and actions.
+
+The fork also advertises three independent capabilities. `PresentationOverlay: 1` draws passive notifications over the frontend. `PresentationScene: 1` supports a fullscreen pre-game or results composition with controller choices. An explicit command on the displayed scene can send the selected game through the configured ES launch path. `ThemeDataBindings: 1` feeds text and visibility in a theme that declares matching keys. The ES startup splash is outside this integration. [Presentation protocol and examples (French)](presentation.md) · [RetroBat launcher behavior and compatibility (French)](lancement-retrobat.md)
 
 ## Open a panel
 

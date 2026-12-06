@@ -14,6 +14,7 @@
 #include "Sound.h"
 #include "utils/StringUtil.h"
 #include "BindingManager.h"
+#include "ExternalThemeData.h"
 
 bool GuiComponent::isLaunchTransitionRunning = false;
 
@@ -896,14 +897,41 @@ void GuiComponent::applyTheme(const std::shared_ptr<ThemeData>& theme, const std
 	else
 		setClickAction("");
 
-	for (auto prop : elem->properties)
-		if (prop.second.type == ThemeData::ThemeElement::Property::PropertyType::String && Utils::String::endsWith(prop.first, "_binding"))
-			mBindingExpressions[Utils::String::replace(prop.first, "_binding", "")] = prop.second.s;
+	mExternalTextKey.clear();
+	mExternalVisibleKey.clear();
+	for (const auto& prop : elem->properties)
+	{
+		if (prop.second.type != ThemeData::ThemeElement::Property::PropertyType::String || !Utils::String::endsWith(prop.first, "_binding"))
+			continue;
+		auto name = Utils::String::replace(prop.first, "_binding", "");
+		if (name == "text" || name == "visible")
+		{
+			auto key = ExternalThemeData::bindingKey(prop.second.s);
+			if (!key.empty())
+			{
+				(name == "text" ? mExternalTextKey : mExternalVisibleKey) = std::move(key);
+				mBindingExpressions.erase(name);
+				ExternalThemeData::invalidate();
+				continue;
+			}
+		}
+		mBindingExpressions[name] = prop.second.s;
+	}
 
 	applyStoryboard(elem);
 	loadThemedChildren(elem);
 
 	mTransformDirty = true;
+}
+
+void GuiComponent::refreshExternalThemeBindings()
+{
+	if (!mExternalTextKey.empty())
+		setProperty("text", ExternalThemeData::get(mExternalTextKey).text);
+	if (!mExternalVisibleKey.empty())
+		setVisible(ExternalThemeData::get(mExternalVisibleKey).visible);
+	for (auto child : mChildren)
+		child->refreshExternalThemeBindings();
 }
 
 void GuiComponent::updateHelpPrompts()

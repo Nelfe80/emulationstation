@@ -1,0 +1,49 @@
+# Parcours de lancement RetroBat et intégration d’APIExpose
+
+Pour une partie jouée au premier plan, privilégier **APIExpose → EmulationStation → commande du système RetroBat → emulatorLauncher → émulateur**. APIExpose prépare la session et son interface. ES possède la sélection, la manette et la transition. Le lanceur de RetroBat choisit et configure l’exécutable selon le système. Cette répartition fonctionne aussi pour un système dont l’émulateur est autonome.
+
+## Ce qui existe
+
+Le modèle officiel de `es_systems.cfg` appelle généralement `emulatorLauncher.exe` avec le système, l’émulateur, le cœur, la ROM, les paramètres manettes et la fiche XML du jeu. Le fork ES développe les variables de la commande configurée, signale le début de sa prise en charge, attend la fin du processus et restaure le frontend. Une installation ayant personnalisé cette commande conserve son propre parcours. [Configuration officielle RetroBat][cfg] · [Préparation de la commande dans ES](../../es-app/src/FileData.cpp)
+
+Dans le lanceur officiel étudié, les options de ligne de commande s’appliquent après les réglages globaux, système et jeu. Le générateur Libretro traite notamment les contrôleurs, le cœur, la configuration de RetroArch et le netplay. Il connaît les modes hôte, client et spectateur, ainsi que la session de relais avec une version compatible de RetroArch. Il appelle l’émulateur, attend sa sortie et effectue son nettoyage. La prise en charge de `core_proxy` pour charger un wrapper associé à un cœur figure déjà dans le dépôt officiel. Vérifier la version effectivement installée sur la borne. [Lanceur officiel audité][launcher] · [Générateur Libretro][libretro] · [Intégration de core_proxy][proxy]
+
+| Usage constaté dans APIExpose | Chemin actuel | Conséquence pour une évolution |
+| --- | --- | --- |
+| Commande de jeu ordinaire | Quand le choix d’émulateur et de cœur est laissé à ES, APIExpose peut envoyer le chemin à `POST /launch` sur ES. | Le lanceur et les mappings de la borne sont déjà utilisés si c’est la commande de ce système. L’ancienne route répond à l’envoi, sans corrélation de session. |
+| World Scoring avec cœur imposé, Speedrun et autres parties préparées | APIExpose sait appeler directement **emulatorLauncher** avec des options pour cette partie. | RetroBat participe déjà au lancement ; ES ne possède pas cet appel direct. Le transfert vers ES devra préserver exactement le cœur et les paramètres métier choisis. |
+| Multiplayer et Adventure | Les sessions préparées peuvent appeler le lanceur avec des paramètres hôte/invité. Le chemin netplay classique peut aussi passer par ES avec des réglages temporaires. | Pour faire de l’ES le propriétaire de ces parties, il faut transporter les options d’une seule session, sans laisser de réglage temporaire pour la partie suivante. |
+| Lecture interactive d’un replay BSV | APIExpose démarre RetroArch avec le cœur de lecture, le fichier BSV (`-P`), une configuration de session et la sortie en fin de lecture. | Un parcours équivalent via le lanceur devra conserver ces paramètres, l’identité du cœur et l’isolation des données du joueur. |
+| Rendu vidéo et spectateur de capture lancé en parallèle | APIExpose peut démarrer une autre instance de RetroArch avec configuration, journal, enregistrement et suivi de processus propres. | Préserver l’indépendance de cette instance et le focus de la partie principale. Le mode spectateur réseau du lanceur et le rôle de capture en parallèle ont des contraintes distinctes. |
+
+Sources APIExpose figées pour cette étude : [commande publique][commands], [netplay et création du processus][netplay], [Multiplayer][multi], [Speedrun][speed], [lecture de replay][playback], [rendu vidéo][render] et [spectateur de capture][spectator].
+
+## Synchronisation fournie par le fork ES
+
+Une application locale peut ouvrir une scène `before-launch` pour la sélection stabilisée. ES émet `scene-action` quand le joueur valide un choix et `scene-presented` une fois la composition présentée. Après sa propre préparation, l’application libère **cette instance** par `POST /scene/<id>/launch?instance=<n>`. ES vérifie la scène et le jeu, consomme l’instance puis utilise son lancement natif. Les vérifications habituelles d’ES (compatibilité, BIOS, sauvegardes selon la configuration) continuent de s’appliquer.
+
+Cette v1 lance le jeu avec les paramètres déjà configurés dans ES. Elle ne modifie aucun réglage global et le corps de la commande de libération est vide. Une validation dans le panneau, la réception HTTP 202 et l’acquittement de `scene.launch` sont trois signaux différents. Seuls les événements de lancement ultérieurs établissent qu’ES a atteint l’étape correspondante. L’ouverture de la scène est explicite. Un lancement ordinaire depuis ES conserve sa transition habituelle.
+
+`game-launching` donne une séquence utilisée comme identifiant de partie. `game-process-starting` et `game-process-exited` encadrent la commande d’ES, qui est normalement le **lanceur** sur RetroBat. Le premier ne confirme ni la première image de RetroArch ni l’arrivée d’un pair. Après `frontend-restored`, attendre que le frontend et la sélection soient à nouveau prêts avant d’ouvrir une scène de résultats liée à cette session, à ce jeu et à cette sélection. Le client peut alors envoyer les statistiques ou répondre à une action de revanche. Préserver la distinction entre « fin de l’émulateur », « fin du nettoyage du lanceur » et « ES peut afficher un écran ». APIExpose dispose déjà d’un suivi des descendants du processus pour certaines parties qu’il lance lui-même. [Suivi actuel de la fin de partie][end]
+
+## Évolutions nécessaires pour les modes spécialisés
+
+1. **ES et APIExpose** — Pour une partie qui impose des paramètres, prévoir une commande de lancement **typée et limitée à une session**, annoncée par une capacité propre. Elle pourrait identifier la ROM du catalogue, une paire émulateur/cœur autorisée, le rôle netplay et les paramètres que le lanceur installé reconnaît. La capacité de scène v1 ne promet pas ces options. Le client garde son chemin existant pour ces cas.
+2. **emulatorLauncher** — Le jeu ordinaire et le netplay que le générateur sait déjà produire n’exigent pas de changement du lanceur. Pour faire migrer la lecture BSV, le rendu et le spectateur isolé, il faudrait exposer ou certifier des profils dédiés : lecture jusqu’à la fin du film, configuration privée, destination de capture, comportement du focus et identification du processus enfant. Le générateur officiel audité ne propose pas de contrat commun couvrant cet ensemble.
+3. **Cycle de vie** — Si la synchronisation exige un émulateur prêt, une première image ou des pairs connectés, la confirmation doit provenir du composant qui peut les observer, avec un identifiant de session. En cas de réponse perdue, relire le journal et l’état connu avant toute nouvelle décision. Un lancement automatique de secours après une réponse ambiguë peut créer deux émulateurs.
+4. **Compatibilité** — Sur ES historique, avec l’extension coupée ou avec des capacités partielles, garder le chemin APIExpose déjà éprouvé pour l’action concernée. La désactivation du mode expérimental permet de retrouver le comportement habituel de la borne.
+
+La recette sur borne Windows doit vérifier les mappings réels, le chemin du cœur et du wrapper, les jeux en dossier `.game`, une sortie normale et une erreur du lanceur. Pour le netplay, contrôler le rôle et la connexion du pair. Pour les replays et le spectateur, contrôler la fin de lecture, la capture et l’isolement des sauvegardes. Le test automatisé du fork emploie un programme témoin configuré comme commande système. Il vérifie la sélection, les arguments, la session et le nombre de lancements. Cette recette est distincte de l’exécution de RetroBat installé sur une borne.
+
+[cfg]: https://github.com/RetroBat-Official/retrobat/blob/main/system/templates/emulationstation/es_systems.cfg
+[launcher]: https://github.com/RetroBat-Official/emulatorlauncher/blob/a3e1a59355b0c0cafed0766a3a4c0d7a2e967ffd/emulatorLauncher/Program.cs
+[libretro]: https://github.com/RetroBat-Official/emulatorlauncher/blob/a3e1a59355b0c0cafed0766a3a4c0d7a2e967ffd/emulatorLauncher/Generators/LibRetro.Generator.cs
+[proxy]: https://github.com/RetroBat-Official/emulatorlauncher/pull/1397
+[commands]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Controllers/CommandsController.cs
+[netplay]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Netplay/NetplayLaunch.cs
+[multi]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Multiplayer/MultiplayerLaunchService.cs
+[speed]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Speedrun/SpeedrunSessionService.cs
+[playback]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Replay/Playback/ReplayPlaybackService.cs
+[render]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Replay/Video/ReplayVideoRenderer.cs
+[spectator]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Multiplayer/MultiplayerSpectateur.cs
+[end]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Infrastructure/FinDuJeuDirect.cs

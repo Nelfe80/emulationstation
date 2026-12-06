@@ -186,6 +186,7 @@ set(ES_SOURCES
 	${CMAKE_CURRENT_SOURCE_DIR}/src/LangParser.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/KeyboardMapping.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/services/ExternalNavigation.cpp
+	${CMAKE_CURRENT_SOURCE_DIR}/src/services/ExternalOverlay.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/services/HttpServerThread.cpp	
 	${CMAKE_CURRENT_SOURCE_DIR}/src/services/HttpApi.cpp
 	${CMAKE_CURRENT_SOURCE_DIR}/src/RetroAchievements.cpp
@@ -206,6 +207,8 @@ set(ES_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiMenu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiSettings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiExternalPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPresentation.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiExternalScene.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelBrowser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelNavigation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiScraperStart.cpp		
