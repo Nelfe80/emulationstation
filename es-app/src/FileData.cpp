@@ -535,6 +535,15 @@ FileData* FileData::getSourceFileData()
 	return this;
 }
 
+bool FileData::matchesSourceGame(SystemData* system, const std::string& path)
+{
+	if (mType != GAME)
+		return false;
+	auto source = getSourceFileData();
+	// ROMs from the scanner and the gamelist use ES generic paths.
+	return source && source->mSystem == system && source->mPath == path;
+}
+
 static std::string formatCommandLineArgument(const std::string& name)
 {
 	if (name.find(" ") != std::string::npos)

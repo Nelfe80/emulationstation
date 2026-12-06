@@ -128,8 +128,13 @@ bool GuiExternalPanel::validId(const std::string& id)
 bool GuiExternalPanel::parseDefinition(const std::string& body, ExternalPanelDefinition& definition)
 {
 	rapidjson::Document doc;
-	if (body.size() > 65536 || body.find('\0') != std::string::npos || doc.Parse(body.c_str()).HasParseError() || !doc.IsObject() ||
-		!readString(doc, "id", definition.id, 80, true) || !validId(definition.id) ||
+	return body.size() <= 65536 && body.find('\0') == std::string::npos &&
+		!doc.Parse(body.c_str()).HasParseError() && readDefinition(doc, definition);
+}
+
+bool GuiExternalPanel::readDefinition(const rapidjson::Value& doc, ExternalPanelDefinition& definition)
+{
+	if (!doc.IsObject() || !readString(doc, "id", definition.id, 80, true) || !validId(definition.id) ||
 		!readString(doc, "title", definition.title, 160, true))
 		return false;
 	bool hasView = doc.HasMember("view");
@@ -647,6 +652,37 @@ GuiExternalPanel* GuiExternalPanel::find(Window* window, const std::string& id)
 	return nullptr;
 }
 
+std::string GuiExternalPanel::checkNavigationSource(Window* window, const std::string& id, uint64_t instance, GuiGameOptions*& host)
+{
+	host = nullptr;
+	auto source = find(window, id);
+	if (!source || source->mInstance != instance || source->mCloseRequested || source->expired() || window->peekGui() != source)
+		return "source-panel-changed";
+
+	auto below = window->getGuiBelow(source);
+	if (below == ViewController::get())
+		return {};
+	host = dynamic_cast<GuiGameOptions*>(below);
+	if (!source->mDock.empty() && host && window->getGuiBelow(host) == ViewController::get())
+		return {};
+	return "frontend-not-ready";
+}
+
+std::string GuiExternalPanel::checkDefinition(Window* window, const ExternalPanelDefinition& definition, GuiComponent* replacing)
+{
+	auto existing = find(window, definition.id);
+	if (existing && existing != replacing)
+		return "panel-exists";
+	if (!replacing && sPanels.size() >= 4)
+		return "panel-limit";
+	if (definition.snapshot && !validImages(definition.snapshot->view))
+		return "invalid-image";
+	for (const auto& item : definition.items)
+		if (item.type == "image" && !isLocalImage(item.value))
+			return "invalid-image";
+	return {};
+}
+
 std::string GuiExternalPanel::open(Window* window, const ExternalPanelDefinition& definition)
 {
 	auto top = window->peekGui();
@@ -668,14 +704,8 @@ std::string GuiExternalPanel::open(Window* window, const ExternalPanelDefinition
 	if (definition.selectionSequence != 0 && !(gameMenu ? gameMenu->matchesExternalSelection(definition.selectionSequence)
 		: controller->matchesExternalSelection(definition.selectionSequence)))
 		return "selection-changed";
-	if (find(window, definition.id) != nullptr)
-		return "panel-exists";
-	if (sPanels.size() >= 4)
-		return "panel-limit";
-	if (definition.snapshot && !validImages(definition.snapshot->view)) return "invalid-image";
-	for (const auto& item : definition.items)
-		if (item.type == "image" && !isLocalImage(item.value))
-			return "invalid-image";
+	auto error = checkDefinition(window, definition);
+	if (!error.empty()) return error;
 
 	std::unique_ptr<GuiExternalPanel> panel(new GuiExternalPanel(window, definition));
 	sPanels.push_back(panel.get());

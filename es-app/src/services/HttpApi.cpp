@@ -490,6 +490,7 @@ std::string HttpApi::getCaps()
 	writer.Key("SortName"); writer.Bool(false);
 	if (Scripting::externalApiEnabled())
 	{
+		writer.Key("FrontendNavigation"); writer.Int(1);
 		writer.Key("RefreshGamePresentation"); writer.Bool(true);
 		writer.Key("Events"); writer.Int(2);
 		writer.Key("NativePanels"); writer.Int(3);

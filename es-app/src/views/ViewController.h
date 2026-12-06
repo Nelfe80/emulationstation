@@ -17,6 +17,17 @@ class SystemData;
 class SystemView;
 class Window;
 
+// Resolved against the live catalogue. Apply on the same UI tick; only selection
+// may be retained across frames. A four-field selection identifies a group folder.
+struct ExternalGameTarget
+{
+	SystemData* viewSystem = nullptr;
+	FileData* entry = nullptr;
+	std::vector<FileData*> siblings;
+	std::stack<FileData*> folders;
+	std::vector<std::string> selection;
+};
+
 // Used to smoothly transition the camera between multiple views (e.g. from system to system, from gamelist to gamelist).
 class ViewController : public GuiComponent
 {
@@ -64,7 +75,13 @@ public:
 
 	void onFileChanged(FileData* file, FileChangeType change);
 	bool isExternalFrontendReady();
+	std::vector<std::string> getExternalSelection();
 	bool matchesExternalSelection(uint64_t sequence);
+	std::string resolveExternalGame(const std::string& system, const std::string& path,
+		const std::string& collection, const std::string& view, ExternalGameTarget& target);
+	std::string navigateExternalGame(const ExternalGameTarget& target);
+	uint64_t settledExternalSelectionSequence(const std::vector<std::string>& expected);
+	FileData* settledExternalGame(const std::vector<std::string>& expected);
 	uint64_t externalSelectionForGame(FileData* game);
 	void updateExternalContext();
 	std::string refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence);
@@ -133,8 +150,9 @@ private:
 	std::shared_future<bool> checkMissingBiosAsync(FileData* game);
 	void promptMissingBios(FileData* game, LaunchGameOptions options, Vector3f center, Vector2f targetSize);
 	int getSystemId(SystemData* system);
+	bool isExternalViewReady();
+	std::vector<std::string> getExternalViewSelection();
 	void changeVolume(int increment);
-	std::vector<std::string> getExternalSelection();
 
 	std::shared_ptr<GuiComponent> mCurrentView;
 	std::map< SystemData*, std::shared_ptr<IGameListView> > mGameListViews;

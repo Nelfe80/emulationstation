@@ -8,6 +8,7 @@
 #include "controlcenter/ControlCenterApp.h"
 #endif
 #include "services/HttpServerThread.h"
+#include "services/ExternalNavigation.h"
 #include "guis/GuiDetectDevice.h"
 #include "guis/GuiMsgBox.h"
 #include "utils/FileSystemUtil.h"
@@ -824,6 +825,8 @@ int main(int argc, char* argv[])
 					}
 				}				
 
+				if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+					ExternalNavigation::cancel();
 				if (event.type == SDL_QUIT)
 					running = false;
 			} 
@@ -855,6 +858,7 @@ int main(int argc, char* argv[])
 
 		if (window.isSleeping())
 		{
+			ExternalNavigation::cancel();
 			lastTime = SDL_GetTicks();
 			SDL_Delay(1); // this doesn't need to be accurate, we're just giving up our CPU time until something wakes us up
 			continue;
@@ -888,7 +892,11 @@ int main(int argc, char* argv[])
 			}
 		}
 
-		Renderer::swapBuffers();		
+		Renderer::swapBuffers();
+		if (running)
+			ExternalNavigation::afterFrame(&window);
+		else
+			ExternalNavigation::cancel();
 	}
 
 	if (Utils::Platform::isFastShutdown())

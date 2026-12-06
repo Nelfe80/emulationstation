@@ -76,6 +76,7 @@ void Window::pushGui(GuiComponent* gui)
 
 	gui->onShow();
 	mGuiStack.push_back(gui);
+	++mInteractionSequence;
 	gui->updateHelpPrompts();
 }
 
@@ -92,6 +93,7 @@ void Window::removeGui(GuiComponent* gui)
 		{						
 			gui->onHide();
 			i = mGuiStack.erase(i);
+			++mInteractionSequence;
 
 			if(i == mGuiStack.cend() && mGuiStack.size()) // we just popped the stack and the stack is not empty
 			{
@@ -236,6 +238,9 @@ void Window::input(InputConfig* config, Input input)
 		else if (config->getDeviceIndex() > 0) // Not found ? Use SDL device index
 			return;
 	}
+
+	if (input.value != 0)
+		++mInteractionSequence;
 
 	if (mScreenSaver) 
 	{
@@ -1397,6 +1402,8 @@ std::vector<GuiComponent*> Window::hitTest(int x, int y)
 
 void Window::processMouseWheel(int delta)
 {
+	if (delta != 0)
+		++mInteractionSequence;
 	GuiComponent* gui = peekGui();
 	if (!gui)
 		return;
@@ -1459,6 +1466,8 @@ void Window::processMouseMove(int x, int y, bool touchScreen)
 
 bool Window::processMouseButton(int button, bool down, int x, int y)
 {
+	if (down)
+		++mInteractionSequence;
 	auto point = Renderer::physicalScreenToRotatedScreen(x, y);
 
 	mLastMousePoint.x() = point.x(); mLastMousePoint.y() = point.y();

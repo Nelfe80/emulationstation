@@ -38,6 +38,12 @@ The native ES build was exercised on Linux using X11/Xvfb, a selected test game 
 - [HTTP smoke test](smoke.py) opened the [two-tab fixture](scoreboard.json) with a table and a two-seat grid. It reordered the rows in a snapshot, confirmed the same panel instance, rejected duplicate IDs and verified that an obsolete instance could not mutate a reopened panel. Both panels emitted matching close events.
 - [Optional X11 keyboard test](keyboard_x11.py) opened the native game menu with held confirm, rejected a stale menu instance, attached a left dock and transferred focus in both directions. A scoped X action and distinct short/held Y actions reached the selected row, including a held action across a snapshot reorder. Back returned from a detail to its row, then closing the host also closed the matching dock.
 
+Additional Linux checks on the same executable verified the right-hand dock in both directions, removal of the retained menu context on close, and the six original flat control types with component patches and keepalive. Starting ES with the setting omitted kept the three new capabilities out of `/caps` and returned HTTP 404 for `/events` and `POST /panel`.
+
+The standalone [view/input tests](../external_panel_view.cpp), [navigation tests](../external_panel_navigation.cpp) and [event journal tests](../external_frontend_event_journal.cpp) also passed under UndefinedBehaviorSanitizer. They exercise group and five-row paging, pinned rows, disabled entries, short/held Back, and focus restoration when the selected record moves. A consumer can supply medal images or rank markers on rows. The visual treatment of the podium still needs review with the target theme.
+
+The [Windows x64 validation build](https://github.com/Nelfe80/emulationstation/actions/runs/47636716807) compiled source `e1e952a` in Release mode with MSVC and `RETROBAT=ON`, verified the AMD64 executable header, and ran `emulationstation.exe --help` successfully. The interactive results above were recorded on Linux/X11.
+
 Remaining acceptance work uses APIExpose data on a RetroBat/Windows cabinet. It includes rule and live tab changes, group jumps and pinned records, actual multiplayer room transitions, invitation and hero actions, ghost settings and disabled fields. Verify labels and visual layout with the cabinet theme and physical controller. The live tests used fixture data and recorded events.
 
 ## Native acceptance run

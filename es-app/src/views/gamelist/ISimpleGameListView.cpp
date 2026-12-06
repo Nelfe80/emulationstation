@@ -125,6 +125,26 @@ void ISimpleGameListView::onFileChanged(FileData* /*file*/, FileChangeType /*cha
 	}
 }
 
+void ISimpleGameListView::selectExternalGame(FileData* entry, const std::stack<FileData*>& folders, const std::vector<FileData*>& siblings)
+{
+	if (mCursorStack != folders)
+	{
+		mCursorStack = folders;
+		populateList(siblings);
+	}
+	setCursor(entry);
+}
+
+void ISimpleGameListView::showExternalFolder(const std::stack<FileData*>& folders)
+{
+	if (mCursorStack != folders)
+	{
+		mCursorStack = folders;
+		auto folder = folders.empty() ? mRoot : static_cast<FolderData*>(folders.top());
+		populateList(folder->getChildrenListToDisplay());
+	}
+}
+
 void ISimpleGameListView::moveToFolder(FolderData* folder)
 {
 	if (folder == nullptr || folder->getChildren().size() == 0)

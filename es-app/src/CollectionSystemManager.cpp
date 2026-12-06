@@ -765,18 +765,13 @@ bool CollectionSystemManager::toggleGameInCollection(FileData* file, const std::
 
 SystemData* CollectionSystemManager::getSystemToView(SystemData* sys)
 {
-	SystemData* systemToView = sys;
-	FileData* rootFolder = sys->getRootFolder();
-
-	FolderData* bundleRootFolder = mCustomCollectionsBundle->getRootFolder();
-
-	bool sysFoundInBundle = bundleRootFolder->FindByPath(rootFolder->getKey()) != nullptr;
-	if (sysFoundInBundle && sys->isCollection())
-		systemToView = mCustomCollectionsBundle;
-	else if (sys->isGroupChildSystem())
-		systemToView = sys->getParentGroupSystem();
-
-	return systemToView;
+	if (sys->isCollection() && mCustomCollectionsBundle)
+	{
+		const auto& roots = mCustomCollectionsBundle->getRootFolder()->getChildren();
+		if (std::find(roots.begin(), roots.end(), sys->getRootFolder()) != roots.end())
+			return mCustomCollectionsBundle;
+	}
+	return sys->getParentGroupSystem();
 }
 
 /* Handles loading a collection system, creating an empty one, and populating on demand */

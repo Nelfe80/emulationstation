@@ -39,6 +39,8 @@ public:
 	// virtual std::vector<FileData*> getFileDataEntries() = 0;
 
 	void	moveToFolder(FolderData* folder);
+	void selectExternalGame(FileData* entry, const std::stack<FileData*>& folders, const std::vector<FileData*>& siblings);
+	void showExternalFolder(const std::stack<FileData*>& folders);
 	FolderData*		getCurrentFolder();
 
 	virtual void repopulate() override;
