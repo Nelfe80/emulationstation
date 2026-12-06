@@ -1,0 +1,109 @@
+# Contrat d’intégration optionnelle entre APIExpose et EmulationStation
+
+**Proposition v1 pour APIExpose.** La commande native décrite ici existe sur le fork expérimental d’EmulationStation (ES). Son adoption par RetroBat reste à décider. Une installation existante d’APIExpose doit continuer à démarrer, recevoir des invitations et afficher ses panneaux avec sa version habituelle d’ES. Le déploiement de ce fork et l’activation de son API sont facultatifs. Le splash de démarrage est hors du périmètre de l’intégration.
+
+## Choix du mode pour une installation
+
+Pour la première intégration, garder le comportement actuel par défaut. Une option explicite d’APIExpose pourra autoriser l’essai des fonctions natives et permettre leur désactivation. Cette option fait partie du travail futur côté APIExpose. Elle ne doit ni remplacer le binaire ES, ni modifier les réglages de l’utilisateur. Le réglage ES `ExternalFrontendApi` est lui aussi désactivé par défaut.
+
+| Situation au début de l’action | Comportement attendu d’APIExpose |
+| --- | --- |
+| Configuration existante ou essai désactivé | Utiliser le pilotage et les panneaux actuels. Le démarrage et l’acceptation d’une invitation fonctionnent indépendamment du fork. |
+| Essai autorisé, ES ancien, serveur absent, sonde inaccessible, réponse illisible ou capacité incompatible | Garder le parcours existant pour les fonctions concernées. Une sonde à délai court peut se faire en arrière-plan. L’indisponibilité de la sonde ne bloque pas le service. |
+| Navigation v1 et journal v2 disponibles, fonctions de panneau incomplètes | Une demande explicite de navigation peut utiliser ES. Une invitation qui nécessite le volet interactif conserve le parcours APIExpose complet. |
+| Toutes les capacités requises sont présentes, ES est au premier plan et l’interaction peut être prise en charge | Employer le parcours natif pour cette interaction. Un seul panneau reçoit les entrées du joueur. |
+| Redémarrage d’ES, nouvelle connexion, changement d’instance ou désactivation | Invalider les capacités et les identifiants de l’ancienne instance. Négocier de nouveau pour les prochaines actions. Une opération déjà envoyée suit les règles de reprise ci-dessous. |
+
+Lire localement `GET http://127.0.0.1:1234/caps`. Exiger HTTP 200 avec un objet JSON. Ignorer les propriétés supplémentaires. Une valeur de type inattendu ou une version dont la compatibilité est inconnue désactive uniquement l’usage concerné. Le numéro de version général d’ES et le résultat actuel de la sonde de disponibilité d’APIExpose ne suffisent pas à négocier ces fonctions. Aujourd’hui, cette sonde renvoie vrai dès qu’elle reçoit une réponse HTTP. [Sonde actuelle dans APIExpose][sonde]
+
+| Usage | Valeurs publiées par ce fork et comprises par le contrat v1 |
+| --- | --- |
+| Navigation directe avec confirmation | Entiers `FrontendNavigation: 1` et `Events: 2`, puis lecture effective de `GET /events`. |
+| Invitation avec volet latéral, listes ou onglets et actions à la manette | Capacités de navigation ci-dessus, entier `NativePanels: 3` et booléens `DockedPanel: true`, `DynamicComponentTree: true`, `InputActionMap: true`. |
+| Actualisation de la présentation d’un jeu, si utilisée | Booléen `RefreshGamePresentation: true` et journal compatible pour suivre la commande. Cette capacité est indépendante de la navigation. |
+
+Les routes natives sont destinées au service local. Le service dialogue avec ES sur la boucle locale IPv4. Les clients distants continuent d’utiliser les routes publiques d’APIExpose.
+
+## Navigation et identité du jeu
+
+| Intention | Corps de `POST /navigate` sur ES |
+| --- | --- |
+| Montrer le système dans le carrousel | `{"system":"snes"}` |
+| Entrer dans sa liste sans imposer un jeu | `{"system":"snes","view":"gamelist"}` |
+| Sélectionner une ROM dans son système | `{"system":"snes","path":"./Europe/Exemple.zip"}` |
+| Sélectionner cette ROM dans les favoris | `{"system":"snes","collection":"favorites","path":"./Europe/Exemple.zip"}` |
+
+`system` désigne le système ES d’origine et `collection` le nom interne de la collection affichée. Le chemin désigne l’entrée du catalogue local, en valeur absolue fournie par ES ou relative à la racine ROM du système. Fournir l’orthographe et la casse du catalogue. Pour un jeu installé sous forme de dossier `.game`, utiliser le chemin de l’entrée ES, qui peut différer du fichier lu par l’émulateur. Un titre affiché, un identifiant distant de salle ou un nom générique de plateforme ne permettent pas d’identifier seuls la ROM. Le carrousel exige une tuile visible propre au système. La liste d’un système regroupé peut s’ouvrir dans son dossier visible sur la tuile parente.
+
+Le corps est un objet JSON UTF-8 de 64 Kio maximum. Pour v1, envoyer uniquement les champs reconnus. Les limites de longueur ci-dessous portent sur les octets UTF-8.
+
+| Champ | Type et règle |
+| --- | --- |
+| `system` | Chaîne obligatoire et non vide, 160 octets maximum. |
+| `view` | Facultatif. `system` pour le carrousel, `gamelist` pour la liste. Sans `view`, la présence de `path` choisit la liste, son absence choisit le carrousel. |
+| `path`, `collection` | Chaînes facultatives et non vides si présentes, respectivement 8 192 et 160 octets maximum. `collection` exige `path`. Le carrousel exclut `path`. |
+| `fromPanel` | Facultatif. Objet contenant `id` (identifiant de panneau ES) et `instance` (entier positif, séquence du panneau dans l’epoch courant). |
+| `panel` | Facultatif. Définition acceptée par `POST /panel`. Laisser ES renseigner `selectionSequence` et `gameMenuInstance`. |
+| `openGameMenu` | Booléen facultatif, faux par défaut. La valeur vraie requiert `path` et un `panel` ancré. |
+
+Les routes publiques existantes `POST /api/v1/es/controller/goto-system` et `goto-game` gardent leurs paramètres et leur réponse `EsControllerActionResult`. Traduire `Enter=false` en carrousel et `Enter=true` en liste. Pour `GamePath`, utiliser le chemin résolu dans le système demandé. Si le client fournit seulement `GameName`, le mode natif exige une correspondance unique avant envoi. Préserver la navigation existante par nom en mode classique et traiter explicitement une ambiguïté dans le nouveau mode. Pour une collection demandée explicitement, signaler son indisponibilité si le parcours actif ne permet pas de garantir cette vue. Conserver la désactivation du module, le mode simulation, l’annulation et la forme des réponses. Garder les statuts publics existants, en particulier 200 pour une opération réussie, 400 pour les entrées invalides déjà reconnues, 404 pour une cible absente et 409 pour les conflits d’état et de vérification. En simulation, aucune commande de déplacement ne part. La désactivation du module de pilotage laisse disponible le parcours habituel d’acceptation et d’affichage de la salle. [Routes publiques][routes] · [Pilotage actuel][pilotage]
+
+## Accepter une invitation et afficher son volet
+
+1. APIExpose résout le contenu installé, vérifie sa compatibilité et traite l’acceptation auprès du service de session **une seule fois**. Un refus ou un contenu absent suit le comportement actuel. Les règles de salle, l’état des sièges, les traductions et les actions restent dans APIExpose. L’échec de l’affichage local ne modifie pas le résultat d’une acceptation déjà confirmée.
+2. En mode classique, conserver l’ouverture actuelle via `OuvrirAsync(..., rejoindre: false)`. Le panneau de salle peut ainsi s’ouvrir avec l’ES de la borne. Conserver également le parcours en jeu, notamment le Havre. La route HTTP publique de réponse à l’invitation conserve sa sémantique actuelle. [Acceptation dans le panneau][invitation] · [Route HTTP multijoueur][route-multi]
+3. En mode natif, mémoriser le journal ES, puis envoyer **un** `POST /navigate` qui contient la destination et la définition du volet. Pour une action issue d’un panneau natif, inclure son `id` et son `instance` dans `fromPanel`. L’instance est la séquence de son événement `panel-opened`. Une fenêtre Windows n’a pas d’instance ES. Choisir le moteur d’affichage avant d’ouvrir l’invitation afin de conserver un seul propriétaire de la manette pendant l’interaction.
+4. ES vérifie la source, la visibilité du jeu et son appartenance à la collection, positionne la vue puis ouvre le volet après affichage de la sélection. Par défaut, le volet s’ouvre sur la vue. Ajouter `openGameMenu: true` avec une ROM et un volet ancré pour l’attacher au menu d’options natif du jeu. Le jeu reste sélectionné dans ES, prêt pour l’action suivante du joueur.
+
+Exemple d’acceptation dans un panneau ES déjà ouvert. Les identifiants et le chemin sont illustratifs.
+
+```json
+{
+  "system": "snes",
+  "collection": "favorites",
+  "path": "./Europe/Exemple.zip",
+  "fromPanel": { "id": "invitations", "instance": 123 },
+  "panel": {
+    "id": "salle.42",
+    "title": "Salle de Léa",
+    "dock": "left",
+    "view": {
+      "id": "joueurs",
+      "type": "list",
+      "children": [{ "id": "hote", "type": "row", "label": "Léa", "cells": ["Prête"] }]
+    }
+  }
+}
+```
+
+Le volet peut reprendre les listes, onglets, grilles, détails et actions contextuelles décrits dans le protocole des panneaux. Utiliser des identifiants stables pour chaque entrée. Adresser les mises à jour et la fermeture à l’instance réellement ouverte. Une session native ne doit pas consommer en parallèle les mêmes gestes via le panneau Windows. [Schéma et exemples des panneaux](README.md) · [Audit des fonctionnalités APIExpose](side-panel-parity.md)
+
+## Confirmation, erreurs et reprise
+
+Avant l’envoi, lire `GET /events` et conserver `epoch` et `latest`. HTTP 202 renvoie un `requestId` sous forme de chaîne. Lire ensuite `GET /events?epoch=<epoch>&after=<latest>`, avancer le curseur après traitement et corréler les événements avec l’instance ES et le `requestId`. Une réussite publique vérifiée exige le résultat terminal `command-result [requestId, "navigate", cible, ""]`. La cible est le chemin fourni, ou le système si le chemin est omis. `navigation-completed` donne la vue réellement affichée, le système affiché, la collection, le système source, le chemin et la séquence de sélection. Cette vue peut être identique à celle déjà affichée au départ. Les valeurs de vue retournées sont `systems` et `gamelist`. Pour un volet demandé, `panel-opened [id]` précède la confirmation terminale. Choisir un identifiant de destination propre à cette interaction afin de récupérer sa séquence et de ne pas la confondre avec un autre volet.
+
+| Observation | Décision du client |
+| --- | --- |
+| HTTP 400, 403, 429 ou 503 sur le POST | Traiter respectivement le corps invalide, l’accès refusé, la file pleine ou l’indisponibilité. Ces réponses ne prouvent pas que la version ES est ancienne. |
+| HTTP 404 après une négociation positive | Invalider la négociation. Vérifier à nouveau les capacités pour la prochaine action. |
+| Résultat terminal avec cible absente, masquée, hors collection ou invitation périmée | Indiquer la raison. Garder la destination demandée. ES conserve le panneau source lorsqu’il rejette la cible pendant la validation. |
+| `frontend-not-ready`, `navigation-busy`, `navigation-interrupted`, expiration ou délai de stabilisation dépassé | Laisser la main au joueur. Certains échecs arrivent après le déplacement ou la fermeture du panneau source. Une nouvelle action doit partir de l’état alors visible. |
+| Réponse perdue après envoi, annulation locale, trou dans le journal, `reset: true` ou changement d’`epoch` | Reprendre la lecture de l’état et des événements encore disponibles. Si le résultat terminal ne peut pas être corrélé, l’issue reste indéterminée. Une sélection identique ne prouve pas l’ouverture du volet. Ne rejouer automatiquement ni le POST, ni les touches, ni l’ouverture d’un second volet, ni l’acceptation distante. |
+
+## Recette avant une activation dans APIExpose
+
+| Configuration ou incident | Critère d’acceptation |
+| --- | --- |
+| Installation existante d’APIExpose avec ES distribué, puis fork avec extension désactivée | Démarrage normal, actions de pilotage existantes, acceptation et volet Windows opérationnels. Aucune requête de mutation vers la nouvelle API. |
+| Sonde en échec, JSON partiel ou navigation disponible sans panneaux | Pas de blocage au démarrage. Chaque opération choisit le parcours autorisé. Une invitation conserve un seul volet et une seule acceptation. |
+| Capacités complètes et essai activé | Vérifier carrousel, entrée dans la liste, deux ROM homonymes, favoris, collection personnalisée, système regroupé, puis ordre sélection → volet → résultat. |
+| Jeu masqué, invitation périmée, perte du focus, réponse perdue, redémarrage et retour sur ES distribué | Aucun lancement de jeu ni geste de compensation. Un redémarrage invalide les anciennes instances. Le retour en mode classique permet de traiter l’invitation suivante. |
+| Cabinet RetroBat sous Windows avec manette et thème cible | Vérifier le focus, les gestes courts/longs, les mises à jour du salon et la fermeture du volet dans les deux modes. Refaire la recette en mode simulation et module de pilotage désactivé. |
+
+Le [test reproductible côté ES](navigation_smoke.py) couvre la sélection, les collections et les volets à partir d’un catalogue jetable. Sur le binaire du fork avec l’extension désactivée, les routes ES historiques `GET /systems`, `GET /systems/{système}` et `POST /input` ont répondu HTTP 200. Les routes expérimentales ont répondu 404. Les tests avec l’APIExpose existant et le futur adaptateur relèvent de l’intégration côté consommateur. La recette sur borne reste à effectuer avant activation.
+
+[sonde]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Controllers/SystemStatusController.cs#L118-L128
+[routes]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Controllers/EsControllerController.cs#L107-L139
+[pilotage]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Infrastructure/EsControllerService.cs#L193-L409
+[invitation]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Multiplayer/MultiplayerPanelService.cs#L1722-L1767
+[route-multi]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Controllers/MultiplayerController.cs#L73-L81

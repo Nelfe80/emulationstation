@@ -30,6 +30,8 @@ The menu initially retains controller input. Press toward the dock to enter it. 
 
 ## Navigate to a view before opening a panel
 
+The proposed [APIExpose compatibility contract (French)](contrat-apiexpose.md) describes capability negotiation, existing-frontend behavior and recovery after an interrupted invitation.
+
 A local client can send one `POST /navigate` request after accepting an invitation. Check that `GET /caps` advertises `FrontendNavigation: 1`. Send a UTF-8 JSON body of up to 64 KiB. ES selects the view through its own system and game lists. The client does not need the theme's navigation axis or the distance from the current cursor.
 
 | Destination | Request body |

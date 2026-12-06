@@ -46,6 +46,12 @@ The [Windows x64 validation build](https://github.com/Nelfe80/emulationstation/a
 
 Remaining acceptance work uses APIExpose data on a RetroBat/Windows cabinet. It includes rule and live tab changes, group jumps and pinned records, actual multiplayer room transitions, invitation and hero actions, ghost settings and disabled fields. Verify labels and visual layout with the cabinet theme and physical controller. The live tests used fixture data and recorded events.
 
+### Direct navigation after an invitation
+
+The [navigation fixture](navigation_smoke.py) selected two identically named ROMs by their source systems and paths, opened Favorites and custom collections (bundled and standalone), and showed the carousel or a system’s list without a game. Two physical systems under one tile opened distinct lists when their folders were visible. Keyboard acceptance from an invitation selected the target, opened its native game menu and dock, then produced the confirmed result. Acceptance from that dock could return to a carousel with a panel. A hidden ROM, a nonmember and a stale source instance kept the invitation available. Keyboard input during navigation interrupted the pending destination panel. These interactions were exercised in Linux/X11 with fixture data. The fork also kept the navigation capability absent and returned HTTP 404 for the new route with the integration disabled. In that same configuration, the existing system catalogue, game-list endpoint and mapped navigation input continued to return HTTP 200. The [Windows x64 build for navigation](https://github.com/Nelfe80/emulationstation/actions/runs/47638959161) targets source `7ed134b`.
+
+The [APIExpose compatibility contract](contrat-apiexpose.md) defines how a future consumer can keep its existing Windows panels and navigation when these capabilities are unavailable.
+
 ## Native acceptance run
 
 1. Use a controller with known ES mappings. Record the ES revision, consumer revision, theme, resolution and test data. Start in a game list with a specific game selected.
