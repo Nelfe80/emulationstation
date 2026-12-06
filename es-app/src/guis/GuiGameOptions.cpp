@@ -32,10 +32,12 @@
 #include "guis/GuiSaveState.h"
 #include "guis/GuiRommSaves.h"
 #include "SystemConf.h"
+#include "Scripting.h"
 
 GuiGameOptions::GuiGameOptions(Window* window, FileData* game) : GuiComponent(window),
 	mMenu(window, game->getName()), mReloadAll(false)
 {
+	setTag("game-options");
 	mHasAdvancedGameOptions = false;
 
 	mGame = game;
@@ -496,10 +498,27 @@ GuiGameOptions::GuiGameOptions(Window* window, FileData* game) : GuiComponent(wi
 			Vector2f(Renderer::getScreenWidth(), -1),
 			Vector2f(Renderer::getScreenWidth() - w -1, -1), AnimateFlags::OPACITY | AnimateFlags::POSITION);
 	}
+	if (Scripting::externalApiEnabled() && game->getType() == GAME)
+	{
+		auto source = game->getSourceFileData();
+		mSelectionSequence = ViewController::get()->externalSelectionForGame(game);
+		if (source)
+			mExternalInstance = Scripting::publishEvent("game-options-opened",
+				{ source->getSystemName(), source->getPath(), std::to_string(mSelectionSequence) });
+	}
 }
 
 GuiGameOptions::~GuiGameOptions()
 {
+	if (mDock)
+	{
+		auto dock = mDock;
+		mDock = nullptr;
+		delete dock;
+	}
+	if (mExternalInstance)
+		Scripting::publishEvent("game-options-closed", { std::to_string(mExternalInstance) });
+
 	if (mSystem == nullptr)
 		return;
 
@@ -587,6 +606,54 @@ void GuiGameOptions::openMetaDataEd()
 	close();
 }
 
+void GuiGameOptions::attachExternalDock(GuiComponent* dock, const std::string& side, int widthPercent)
+{
+	mMenu.finishAnimation(5);
+	mOriginalMenuPosition = mMenu.getPosition();
+	mOriginalMenuSize = mMenu.getSize();
+	mDock = dock;
+	mDockSide = side;
+	const float screen = static_cast<float>(Renderer::getScreenWidth());
+	const float width = std::min(mOriginalMenuSize.x(), screen * (100 - widthPercent) / 100.0f);
+	mMenu.setSize(width, mOriginalMenuSize.y());
+	mMenu.setPosition(side == "left" ? screen - width : 0, mOriginalMenuPosition.y());
+	focusGameMenu(dock);
+}
+
+void GuiGameOptions::detachExternalDock(GuiComponent* dock)
+{
+	if (mDock != dock)
+		return;
+	mDock = nullptr;
+	mMenuFocused = false;
+	mMenu.setSize(mOriginalMenuSize);
+	mMenu.setPosition(mOriginalMenuPosition);
+}
+
+bool GuiGameOptions::focusGameMenu(GuiComponent* dock)
+{
+	if (mDock != dock || mWindow->peekGui() != dock)
+		return false;
+	mMenuFocused = true;
+	dock->updateHelpPrompts();
+	Scripting::publishEvent("game-options-focus", { std::to_string(mExternalInstance), "menu" });
+	return true;
+}
+
+bool GuiGameOptions::routeDockInput(GuiComponent* dock, InputConfig* config, Input event)
+{
+	if (event.value && config->isMappedLike(mDockSide.c_str(), event))
+	{
+		mMenuFocused = false;
+		dock->updateHelpPrompts();
+		Scripting::publishEvent("game-options-focus", { std::to_string(mExternalInstance), "panel" });
+		return true;
+	}
+
+	// A native menu action may close both this menu and its dock.
+	return input(config, event);
+}
+
 bool GuiGameOptions::input(InputConfig* config, Input input)
 {
 	if ((config->isMappedTo(BUTTON_BACK, input) || config->isMappedTo("select", input)) && input.value)
@@ -615,6 +682,8 @@ HelpStyle GuiGameOptions::getHelpStyle()
 std::vector<HelpPrompt> GuiGameOptions::getHelpPrompts()
 {
 	auto prompts = mMenu.getHelpPrompts();
+	if (mDock && mMenuFocused)
+		prompts.emplace_back(mDockSide, _("PANEL"));
 	prompts.push_back(HelpPrompt(BUTTON_BACK, _("CLOSE"), [&] { close(); }));
 
 	if (mHasAdvancedGameOptions)

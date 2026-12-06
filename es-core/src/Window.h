@@ -54,6 +54,7 @@ public:
 	void displayNotificationMessage(std::string message, int duration = -1, const std::string& image = "");
 	void removeGui(GuiComponent* gui);
 	GuiComponent* peekGui();
+	GuiComponent* getGuiBelow(GuiComponent* gui) const;
 	inline int getGuiStackSize() { return (int)mGuiStack.size(); }
 
 	void textInput(const char* text);

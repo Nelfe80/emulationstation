@@ -70,6 +70,9 @@ set(ES_HEADERS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiMenu.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiSettings.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiExternalPanel.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelBrowser.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelNavigation.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelView.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiScraperStart.h		
 	${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiHashStart.h
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiGamelistFilter.h
@@ -202,6 +205,8 @@ set(ES_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiMenu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiSettings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiExternalPanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelBrowser.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/ExternalPanelNavigation.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiScraperStart.cpp		
 	${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiHashStart.cpp	
     ${CMAKE_CURRENT_SOURCE_DIR}/src/guis/GuiGamelistFilter.cpp

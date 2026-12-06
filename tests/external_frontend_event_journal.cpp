@@ -31,6 +31,14 @@ int main()
 	auto tail = journal.read(94, "epoch-1");
 	assert(!tail.reset && tail.events.size() == 512 && tail.events.front().sequence == 95 && tail.events.back().sequence == 606);
 
+	auto menu = journal.publish("game-options-opened", { "nes", "a.nes", "1" });
+	assert(journal.read(0, "").gameMenu.sequence == menu);
+	auto replacement = journal.publish("game-options-opened", { "snes", "b.sfc", "2" });
+	journal.publish("game-options-closed", { std::to_string(menu) });
+	assert(journal.read(0, "").gameMenu.sequence == replacement);
+	journal.publish("game-options-closed", { std::to_string(replacement) });
+	assert(journal.read(0, "").gameMenu.sequence == 0);
+
 	ExternalFrontendEventJournal concurrent("epoch-2");
 	std::thread writers[4];
 	for (auto& writer : writers) writer = std::thread([&] {

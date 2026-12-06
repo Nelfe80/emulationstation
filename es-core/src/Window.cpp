@@ -112,6 +112,12 @@ GuiComponent* Window::peekGui()
 	return mGuiStack.back();
 }
 
+GuiComponent* Window::getGuiBelow(GuiComponent* gui) const
+{
+	auto it = std::find(mGuiStack.begin(), mGuiStack.end(), gui);
+	return (it == mGuiStack.end() || it == mGuiStack.begin()) ? nullptr : *(it - 1);
+}
+
 bool Window::init(bool initRenderer, bool initInputManager)
 {
 	LOG(LogInfo) << "Window::init";
@@ -531,6 +537,13 @@ void Window::update(int deltaTime)
 
 	mTimeSinceLastInput += deltaTime;
 
+	if (peekGui() && peekGui()->getTag() == "external-dock")
+	{
+		// Animate the native menu while its attached dock owns the stack entry.
+		auto host = getGuiBelow(peekGui());
+		if (host && host->getTag() == "game-options")
+			host->update(deltaTime);
+	}
 	if (peekGui())
 		peekGui()->update(deltaTime);
 
@@ -684,13 +697,14 @@ void Window::render()
 
 	mRenderedHelpPrompts = false;
 	
-	// draw only bottom and top of GuiStack (if they are different)
+	// A dock leaves the previous view visible. Compose consecutive docks above the normal menu stack.
 	if (mGuiStack.size())
 	{
 		auto& bottom = mGuiStack.front();
-		auto& top = mGuiStack.back();
-
-		auto menuBackground = ThemeData::getMenuTheme()->Background;
+		size_t topIndex = mGuiStack.size() - 1;
+		while (topIndex > 0 && mGuiStack[topIndex]->getTag() == "external-dock")
+			--topIndex;
+		auto top = mGuiStack[topIndex];
 
 		// Don't render bottom if we have a MenuBackgroundShaderTextureCache
 		if (mMenuBackgroundShaderTextureCache == -1)
@@ -698,12 +712,12 @@ void Window::render()
 
 		if (bottom != top)
 		{
-			if ((top->getTag() == "GuiLoading") && mGuiStack.size() > 2)
+			if ((top->getTag() == "GuiLoading") && topIndex > 1)
 			{
 				mBackgroundOverlay->render(transform);
 				renderMenuBackgroundShader();
 
-				auto& middle = mGuiStack.at(mGuiStack.size() - 2);
+				auto& middle = mGuiStack.at(topIndex - 1);
 				if (middle != bottom)
 					middle->render(transform);
 
@@ -711,9 +725,9 @@ void Window::render()
 			}
 			else
 			{
-				if ((top->isKindOf<GuiMsgBox>() || top->getTag() == "popup") && mGuiStack.size() > 2)
+				if ((top->isKindOf<GuiMsgBox>() || top->getTag() == "popup") && topIndex > 1)
 				{
-					auto& middle = mGuiStack.at(mGuiStack.size() - 2);
+					auto& middle = mGuiStack.at(topIndex - 1);
 					if (middle != bottom)
 						middle->render(transform);
 				}
@@ -724,15 +738,18 @@ void Window::render()
 				top->render(transform);
 			}
 		}
-		else  
+		else
 			resetMenuBackgroundShader();
+
+		for (size_t i = topIndex + 1; i < mGuiStack.size(); ++i)
+			mGuiStack[i]->render(transform);
 	}
 	else 
 		resetMenuBackgroundShader();
 
 	renderSindenBorders();
 
-	if (mGuiStack.size() < 2 || !Renderer::ScreenSettings::fullScreenMenus())
+	if (mGuiStack.size() < 2 || peekGui()->getTag() == "external-dock" || !Renderer::ScreenSettings::fullScreenMenus())
 		if (!mRenderedHelpPrompts)
 			mHelp->render(transform);
 

@@ -18,6 +18,16 @@
 
 static const std::map<std::string, std::string> ICON_PATH_MAP
 {
+	{ "up", ":/help/dpad_up.svg" },
+	{ "down", ":/help/dpad_down.svg" },
+	{ "left", ":/help/dpad_left.svg" },
+	{ "right", ":/help/dpad_right.svg" },
+	{ "pageup", ":/help/button_l.svg" },
+	{ "pagedown", ":/help/button_r.svg" },
+	{ "l2", ":/help/button_lt.svg" },
+	{ "r2", ":/help/button_rt.svg" },
+	{ "l3", ":/help/analog_thumb.svg" },
+	{ "r3", ":/help/analog_thumb.svg" },
 	{ "up/down", ":/help/dpad_updown.svg" },
 	{ "left/right", ":/help/dpad_leftright.svg" },
 	{ "up/down/left/right", ":/help/dpad_all.svg" },

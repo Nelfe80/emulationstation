@@ -24,6 +24,7 @@ namespace Scripting
 		Event selection;
 		Event lifecycle;
 		Event availability;
+		Event gameMenu;
 	};
 
 	void setExternalApiEnabled(bool enabled);

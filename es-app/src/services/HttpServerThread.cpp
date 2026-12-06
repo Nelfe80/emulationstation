@@ -408,6 +408,7 @@ void HttpServerThread::run()
 		writer.Key("selection"); writeEvent(snapshot.selection);
 		writer.Key("lifecycle"); writeEvent(snapshot.lifecycle);
 		writer.Key("availability"); writeEvent(snapshot.availability);
+		writer.Key("gameMenu"); writeEvent(snapshot.gameMenu);
 		writer.EndObject();
 		writer.Key("events"); writer.StartArray();
 		for (const auto& event : snapshot.events)

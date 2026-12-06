@@ -1,6 +1,7 @@
 #pragma once
 
 #include "components/MenuComponent.h"
+#include "guis/ExternalPanelView.h"
 #include <map>
 #include <chrono>
 #include <cstdint>
@@ -18,18 +19,32 @@ struct ExternalPanelItem
 	std::vector<std::pair<std::string, std::string>> options;
 };
 
+class ExternalPanelBrowser;
+
+struct ExternalPanelSnapshot
+{
+	ExternalPanelNode view;
+	std::vector<ExternalPanelBinding> actions;
+	std::string focusId;
+};
+
 struct ExternalPanelDefinition
 {
 	std::string id;
 	std::string title;
 	bool fullscreen = false;
+	std::string dock;
+	int widthPercent = 42;
+	std::shared_ptr<const ExternalPanelSnapshot> snapshot;
 	int leaseSeconds = 120;
 	uint64_t selectionSequence = 0;
+	uint64_t gameMenuInstance = 0;
 	std::vector<ExternalPanelItem> items;
 };
 
 struct ExternalPanelPatch
 {
+	std::shared_ptr<const ExternalPanelSnapshot> snapshot;
 	std::string component;
 	std::string label;
 	std::string value;
@@ -71,6 +86,9 @@ private:
 	void layout();
 	void updateRow(Row& row);
 	bool applyPatch(const ExternalPanelPatch& patch);
+	void snapshot(const ExternalPanelSnapshot& data);
+	void publishInput(const ExternalPanelBinding& binding, const std::string& focusId);
+	void focusChanged(const std::vector<std::string>& previous);
 	bool expired() const;
 	void renew();
 	std::string instanceString() const;
@@ -78,6 +96,11 @@ private:
 	MenuComponent mMenu;
 	std::string mId;
 	bool mFullscreen;
+	std::string mDock;
+	int mWidthPercent;
+	std::unique_ptr<ExternalPanelBrowser> mBrowser;
+	std::vector<ExternalPanelBinding> mActions;
+	ExternalPanelInputMap mInputMap;
 	bool mUpdating = false;
 	bool mCloseRequested = false;
 	std::string mCloseReason = "removed";

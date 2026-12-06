@@ -532,6 +532,16 @@ bool ViewController::matchesExternalSelection(uint64_t sequence)
 	return sequence != 0 && sequence == mExternalSelectionSequence && getExternalSelection() == mExternalSelection;
 }
 
+uint64_t ViewController::externalSelectionForGame(FileData* game)
+{
+	auto source = game->getSourceFileData();
+	if (source && mExternalSelection.size() == 5 && mExternalSelection[0] == "gamelist" &&
+		mExternalSelection[3] == source->getSystemName() && mExternalSelection[4] == source->getPath() &&
+		matchesExternalSelection(mExternalSelectionSequence))
+		return mExternalSelectionSequence;
+	return 0;
+}
+
 std::string ViewController::refreshExternalSelection(const std::string& system, const std::string& path, const std::string& media, uint64_t selectionSequence)
 {
 	auto selection = getExternalSelection();
