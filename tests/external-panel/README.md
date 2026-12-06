@@ -1,6 +1,8 @@
 # Native external panels
 
-A local application can ask EmulationStation to render a panel, update its contents and report controller actions. Set the ES setting `ExternalFrontendApi` to `true` and enable the HTTP server. On a running instance, query `GET http://127.0.0.1:1234/caps` and check for `NativePanels >= 3`, `DockedPanel`, `DynamicComponentTree` and `InputActionMap`. The experimental API defaults to disabled. The client owns the data, translations and actions. This interface does not start emulators or implement a startup splash.
+A local application can ask EmulationStation to render a panel, update its contents and report controller actions. Set the ES setting `ExternalFrontendApi` to `true` and enable the HTTP server. On a running instance, query `GET http://127.0.0.1:1234/caps` and check for a supported panel version (currently `NativePanels: 3`), `Events: 2` and the features your client needs. Structured docked panels use `DockedPanel`, `DynamicComponentTree` and `InputActionMap`. The experimental API defaults to disabled. The client owns the data, translations and actions.
+
+The fork also advertises three independent capabilities. `PresentationOverlay: 1` draws passive notifications over the frontend. `PresentationScene: 1` supports a fullscreen pre-game or results composition with controller choices. An explicit command on the displayed scene can send the selected game through the configured ES launch path. `ThemeDataBindings: 1` feeds text and visibility in a theme that declares matching keys. The ES startup splash is outside this integration. [Presentation protocol and examples (French)](presentation.md) · [RetroBat launcher behavior and compatibility (French)](lancement-retrobat.md)
 
 ## Open a panel
 
@@ -29,6 +31,8 @@ When the player opens a game's options, ES publishes `game-options-opened [syste
 The menu initially retains controller input. Press toward the dock to enter it. At the outer edge of its root view, press toward the menu to return. Nested views consume Back before the root. `game-options-focus [menuInstance, menu|panel]` reports ownership. Closing the host menu also closes its dock. When the dock is opened directly from the game list, it takes focus immediately.
 
 ## Navigate to a view before opening a panel
+
+The proposed [APIExpose compatibility contract (French)](contrat-apiexpose.md) describes capability negotiation, existing-frontend behavior and recovery after an interrupted invitation.
 
 A local client can send one `POST /navigate` request after accepting an invitation. Check that `GET /caps` advertises `FrontendNavigation: 1`. Send a UTF-8 JSON body of up to 64 KiB. ES selects the view through its own system and game lists. The client does not need the theme's navigation axis or the distance from the current cursor.
 

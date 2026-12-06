@@ -17,6 +17,9 @@
 #include "Scripting.h"
 #include "guis/GuiExternalPanel.h"
 #include "services/ExternalNavigation.h"
+#include "services/ExternalOverlay.h"
+#include "services/ExternalThemeDataRequest.h"
+#include "guis/GuiExternalScene.h"
 #include <atomic>
 #include <chrono>
 #include <unordered_map>
@@ -243,6 +246,55 @@ static void postExternalCommand(Window* window, const std::string& operation, co
 		auto error = command();
 		Scripting::publishEvent("command-result", { requestId, operation, id, error });
 	}, res);
+}
+
+// Panels, passive overlays and interactive scenes share the same HTTP lifetime.
+// Each object validates its own payload and handles all GUI work on the UI thread.
+template<typename Definition, typename Patch>
+static void registerExternalSurface(httplib::Server& server, Window* window, const std::string& name,
+	bool (*parseDefinition)(const std::string&, Definition&), bool (*parsePatch)(const std::string&, Patch&),
+	std::string (*open)(Window*, const Definition&),
+	std::string (*update)(Window*, const std::string&, uint64_t, const Patch&),
+	std::string (*close)(Window*, const std::string&, uint64_t))
+{
+	const auto path = "/" + name;
+	const auto instancePath = path + "/([A-Za-z0-9._-]+)";
+	server.Post(path.c_str(), [=](const httplib::Request& req, httplib::Response& res) {
+		if (!isExternalApiAllowed(req, res))
+			return;
+		Definition definition;
+		if (!parseDefinition(req.body, definition))
+		{
+			res.status = 400;
+			return;
+		}
+		postExternalCommand(window, name + ".open", definition.id, [=]() { return open(window, definition); }, res);
+	});
+	server.Patch(instancePath.c_str(), [=](const httplib::Request& req, httplib::Response& res) {
+		if (!isExternalApiAllowed(req, res))
+			return;
+		const std::string id = req.matches[1];
+		uint64_t instance = 0;
+		Patch patch;
+		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance) || !parsePatch(req.body, patch))
+		{
+			res.status = 400;
+			return;
+		}
+		postExternalCommand(window, name + ".patch", id, [=]() { return update(window, id, instance, patch); }, res);
+	});
+	server.Delete(instancePath.c_str(), [=](const httplib::Request& req, httplib::Response& res) {
+		if (!isExternalApiAllowed(req, res))
+			return;
+		const std::string id = req.matches[1];
+		uint64_t instance = 0;
+		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance))
+		{
+			res.status = 400;
+			return;
+		}
+		postExternalCommand(window, name + ".close", id, [=]() { return close(window, id, instance); }, res);
+	});
 }
 
 static bool readNavigationRequest(const std::string& body, ExternalNavigationRequest& target)
@@ -1056,49 +1108,41 @@ void HttpServerThread::run()
 		res.set_content("OK", "text/plain");
 	});
 
-	mHttpServer->Post("/panel", [this](const httplib::Request& req, httplib::Response& res)
-	{
+	registerExternalSurface(*mHttpServer, mWindow, "panel", GuiExternalPanel::parseDefinition, GuiExternalPanel::parsePatch,
+		GuiExternalPanel::open, GuiExternalPanel::patch, GuiExternalPanel::close);
+	registerExternalSurface(*mHttpServer, mWindow, "overlay", ExternalOverlay::parseDefinition, ExternalOverlay::parsePatch,
+		ExternalOverlay::open, ExternalOverlay::patch, ExternalOverlay::close);
+	registerExternalSurface(*mHttpServer, mWindow, "scene", GuiExternalScene::parseDefinition, GuiExternalScene::parsePatch,
+		GuiExternalScene::open, GuiExternalScene::patch, GuiExternalScene::close);
+
+	mHttpServer->Post(R"(/scene/([A-Za-z0-9._-]+)/launch)", [this](const httplib::Request& req, httplib::Response& res) {
 		if (!isExternalApiAllowed(req, res))
 			return;
-		ExternalPanelDefinition definition;
-		if (!GuiExternalPanel::parseDefinition(req.body, definition))
+		const std::string id = req.matches[1];
+		uint64_t instance = 0;
+		if (!req.body.empty() || !GuiExternalPanel::validId(id) || !readExternalInstance(req, instance))
 		{
 			res.status = 400;
 			return;
 		}
 		auto window = mWindow;
-		postExternalCommand(window, "panel.open", definition.id, [window, definition]() { return GuiExternalPanel::open(window, definition); }, res);
+		postExternalCommand(window, "scene.launch", id, [=]() { return GuiExternalScene::launch(window, id, instance); }, res);
 	});
 
-	mHttpServer->Patch(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
-	{
+	mHttpServer->Post("/theme-data", [this](const httplib::Request& req, httplib::Response& res) {
 		if (!isExternalApiAllowed(req, res))
 			return;
-		std::string id = req.matches[1];
-		ExternalPanelPatch patch;
-		uint64_t instance = 0;
-		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance) || !GuiExternalPanel::parsePatch(req.body, patch))
+		ExternalThemeDataRequest data;
+		if (!readExternalThemeData(req.body, data))
 		{
 			res.status = 400;
 			return;
 		}
-		auto window = mWindow;
-		postExternalCommand(window, "panel.patch", id, [window, id, instance, patch]() { return GuiExternalPanel::patch(window, id, instance, patch); }, res);
-	});
-
-	mHttpServer->Delete(R"(/panel/([A-Za-z0-9._-]+))", [this](const httplib::Request& req, httplib::Response& res)
-	{
-		if (!isExternalApiAllowed(req, res))
-			return;
-		std::string id = req.matches[1];
-		uint64_t instance = 0;
-		if (!GuiExternalPanel::validId(id) || !readExternalInstance(req, instance))
-		{
-			res.status = 400;
-			return;
-		}
-		auto window = mWindow;
-		postExternalCommand(window, "panel.close", id, [window, id, instance]() { return GuiExternalPanel::close(window, id, instance); }, res);
+		const auto subject = data.selectionSequence ? std::to_string(data.selectionSequence) : "global";
+		postExternalCommand(mWindow, "theme-data", subject, [data]() -> std::string {
+			if (!ViewController::hasInstance()) return "frontend-not-ready";
+			return ViewController::get()->setExternalThemeData(data.values, data.selectionSequence);
+		}, res);
 	});
 
 	mHttpServer->Post("/messagebox", [this](const httplib::Request& req, httplib::Response& res)

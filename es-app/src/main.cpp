@@ -9,6 +9,8 @@
 #endif
 #include "services/HttpServerThread.h"
 #include "services/ExternalNavigation.h"
+#include "services/ExternalOverlay.h"
+#include "guis/GuiExternalScene.h"
 #include "guis/GuiDetectDevice.h"
 #include "guis/GuiMsgBox.h"
 #include "utils/FileSystemUtil.h"
@@ -749,14 +751,9 @@ int main(int argc, char* argv[])
 			PowerSaver::getState() &&
 			(int)SDL_GetTicks() - ps_time > PowerSaver::getMode();
 
-		int eventResult;
-
-		if (screenSaverWait)
-			eventResult = SDL_WaitEventTimeout(&event, screenSaverTimeout);
-		else if (ps_standby)
-			eventResult = SDL_WaitEventTimeout(&event, PowerSaver::getTimeout());
-		else
-			eventResult = SDL_PollEvent(&event);
+		const int frontendTimeout = screenSaverWait ? screenSaverTimeout : (ps_standby ? PowerSaver::getTimeout() : 0);
+		const int timeout = ExternalOverlay::idleTimeout(&window, frontendTimeout);
+		int eventResult = timeout == 0 ? SDL_PollEvent(&event) : SDL_WaitEventTimeout(&event, timeout);
 
 		if (eventResult)
 		{
@@ -878,6 +875,7 @@ int main(int argc, char* argv[])
 			TRYCATCH("External frontend state", ViewController::get()->updateExternalContext())
 		}	
 		TRYCATCH("Window.render", window.render())
+		TRYCATCH("External overlays", ExternalOverlay::render(&window))
 
 		int fpsLimit = Settings::FpsLimit();
 		if (fpsLimit > 0)
@@ -894,11 +892,15 @@ int main(int argc, char* argv[])
 
 		Renderer::swapBuffers();
 		if (running)
+		{
 			ExternalNavigation::afterFrame(&window);
+			GuiExternalScene::afterFrame(&window);
+		}
 		else
 			ExternalNavigation::cancel();
 	}
 
+	ExternalOverlay::clear(&window);
 	if (Utils::Platform::isFastShutdown())
 		Settings::getInstance()->setBool("IgnoreGamelist", true);
 

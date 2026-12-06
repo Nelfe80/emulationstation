@@ -632,6 +632,16 @@ void SystemView::update(int deltaTime)
 		mCarousel.setCursor(SystemData::getRandomSystem());
 }
 
+void SystemView::refreshExternalThemeBindings()
+{
+	GuiComponent::refreshExternalThemeBindings();
+	for (auto extra : mStaticBackgrounds)
+		extra->refreshExternalThemeBindings();
+	for (auto& entry : mEntries)
+		for (auto extra : entry.backgroundExtras)
+			extra->refreshExternalThemeBindings();
+}
+
 void SystemView::updateExtraTextBinding()
 {
 	int mCursor = mCarousel.getCursorIndex();

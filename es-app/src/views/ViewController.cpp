@@ -96,7 +96,8 @@ ViewController::ViewController(Window* window)
 }
 
 ViewController::~ViewController()
-{	
+{
+	ExternalThemeData::clear();
 	ISimpleGameListView* simpleView = dynamic_cast<ISimpleGameListView*>(mCurrentView.get());
 	if (simpleView != nullptr)
 		simpleView->closePopupContext();
@@ -747,6 +748,17 @@ FileData* ViewController::settledExternalGame(const std::vector<std::string>& ex
 	return static_cast<IGameListView*>(mCurrentView.get())->getCursor();
 }
 
+FileData* ViewController::gameForExternalScene(uint64_t selectionSequence, GuiComponent* owner)
+{
+	if (owner != mWindow->peekGui() || (owner != this && mWindow->getGuiBelow(owner) != this) ||
+		!selectionSequence || selectionSequence != mExternalSelectionSequence)
+		return nullptr;
+	auto selection = getExternalViewSelection();
+	if (selection.size() != 5 || selection[0] != "gamelist" || selection[4].empty() || selection != mExternalSelection)
+		return nullptr;
+	return static_cast<IGameListView*>(mCurrentView.get())->getCursor();
+}
+
 bool ViewController::matchesExternalSelection(uint64_t sequence)
 {
 	return sequence != 0 && sequence == mExternalSelectionSequence && getExternalSelection() == mExternalSelection;
@@ -795,10 +807,23 @@ std::string ViewController::refreshExternalSelection(const std::string& system, 
 	return "";
 }
 
+std::string ViewController::setExternalThemeData(const ExternalThemeData::Values& values, uint64_t selectionSequence)
+{
+	if (selectionSequence && !matchesExternalSelection(selectionSequence))
+		return "selection-changed";
+	ExternalThemeData::replace(values, selectionSequence);
+	return {};
+}
+
 void ViewController::updateExternalContext()
 {
 	if (!Scripting::externalApiEnabled())
 		return;
+
+	// Hide stale room data before the next frame, including during a launch or
+	// when the cursor moves but the next selection has not yet settled.
+	if (ExternalThemeData::hasSelectionValues() && getExternalViewSelection() != mExternalSelection)
+		ExternalThemeData::clearSelection();
 
 	bool ready = isExternalFrontendReady();
 	if (!ready)

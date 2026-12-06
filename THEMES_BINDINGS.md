@@ -302,3 +302,41 @@ Load an image for a game, based on the rom name :
 <image>
   <path>"${themePath}/art/gamemedias/" + stem({game:rom}) +".png"</path>
  ```
+
+
+## Live data from a local frontend client
+
+A theme can bind the complete value of a text or visibility property to a key
+published by a client such as APIExpose. The theme controls the placement,
+color and layout of the component. For example, an extra in a game list can
+display the number of players online:
+
+```xml
+<text name="onlineCount" extra="true">
+  <pos>0.72 0.20</pos>
+  <size>0.20 0.08</size>
+  <text>{external:social.online}</text>
+  <visible>{external:social.showOnline}</visible>
+</text>
+```
+
+With `ThemeDataBindings: 1` in `GET /caps`, a client can publish these values
+with `POST /theme-data`:
+
+```json
+{"values":{"social.online":4,"social.showOnline":true}}
+```
+
+Text displays strings literally, numbers as decimal text and booleans as
+`true` or `false`. For visibility, false, zero, an empty string or an absent
+key hides the component. An absent text key displays an empty string. The
+direct `{external:key}` form supports `<text>` and `<visible>`.
+
+Each request replaces all values in its scope. Omit `selectionSequence` for
+frontend-wide values, or supply the current selection sequence from
+`GET /events` for values specific to the selected game or system. Selection
+values override global values with the same key and expire when the selection
+changes. A late write to an old selection returns `selection-changed` in its
+`command-result`. Send an empty `values` object to clear the chosen scope.
+Values are held in memory and clear on disabling the external frontend API or
+restarting ES.

@@ -85,13 +85,13 @@ jobs:
           @(
             'Experimental native-frontend-integration test build'
             'Target: Windows x64 / MSVC Release / RETROBAT=ON'
-            'Source commit: 7ed134b52aff572e05214051b1f7f07fb3a39b68'
+            'Source commit: d10be4c1a59aac8064cffd8936db152d97495563'
             'Validation build only; not a release'
             "Build commit: $env:GITHUB_SHA"
             'Windows dependencies: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d'
             "Build: https://github.com/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
             'Validated: AMD64 PE header and native Windows --help exit code 0'
-            'Cabinet acceptance: native invitation flow with APIExpose, target Windows theme and physical controller'
+            'Cabinet acceptance: configured RetroBat launcher, native presentation, controllers, theme, and APIExpose session modes'
           ) | Set-Content package/BUILD-INFO.txt
       - name: Upload the test executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

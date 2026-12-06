@@ -13,8 +13,7 @@
 #include "components/ImageComponent.h"
 #include "components/SwitchComponent.h"
 #include "components/OptionListComponent.h"
-#include "utils/FileSystemUtil.h"
-#include "utils/StringUtil.h"
+#include "guis/ExternalPresentation.h"
 #include <rapidjson/document.h>
 #include <algorithm>
 #include <set>
@@ -45,22 +44,9 @@ namespace
 		return result.find('\0') == std::string::npos;
 	}
 
-	bool isLocalImage(const std::string& path)
-	{
-		if (path.empty())
-			return true;
-		if (path.find("://") != std::string::npos || path.find("//") == 0 || path.find("\\\\") == 0)
-			return false;
-		if (!Utils::FileSystem::isAbsolute(path))
-			return false;
-		auto ext = Utils::String::toLower(Utils::FileSystem::getExtension(path));
-		return (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif") &&
-			Utils::FileSystem::isRegularFile(path) && Utils::FileSystem::getFileSize(path) <= 8 * 1024 * 1024;
-	}
-
 	bool validImages(const ExternalPanelNode& node)
 	{
-		if (!isLocalImage(node.image))
+		if (!validExternalImagePath(node.image))
 			return false;
 		return std::all_of(node.children.begin(), node.children.end(), validImages);
 	}
@@ -517,7 +503,7 @@ bool GuiExternalPanel::applyPatch(const ExternalPanelPatch& patch)
 	}
 	if ((next.type == "action" || next.type == "switch" || next.type == "option") && next.label.empty())
 		return false;
-	if (!validValue(next) || (next.type == "image" && !isLocalImage(next.value)))
+	if (!validValue(next) || (next.type == "image" && !validExternalImagePath(next.value)))
 		return false;
 	it->second.spec = next;
 	mUpdating = true;
@@ -678,7 +664,7 @@ std::string GuiExternalPanel::checkDefinition(Window* window, const ExternalPane
 	if (definition.snapshot && !validImages(definition.snapshot->view))
 		return "invalid-image";
 	for (const auto& item : definition.items)
-		if (item.type == "image" && !isLocalImage(item.value))
+		if (item.type == "image" && !validExternalImagePath(item.value))
 			return "invalid-image";
 	return {};
 }
