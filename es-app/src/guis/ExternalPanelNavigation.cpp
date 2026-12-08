@@ -348,6 +348,28 @@ bool ExternalPanelNavigation::activate(std::string& action)
 	return true;
 }
 
+// Return a half-open range of whole, adjacent tabs. Keep the closest neighbors
+// of the selection visible on both sides when they fit.
+std::pair<size_t, size_t> ExternalPanelNavigation::visibleTabs(const std::vector<float>& widths, size_t selected, float available)
+{
+	if (selected >= widths.size() || available <= 0)
+		return {0, 0};
+	size_t first = selected, end = selected + 1;
+	float room = available - widths[selected];
+	for (;;)
+	{
+		const bool left = first > 0 && widths[first - 1] <= room;
+		const bool right = end < widths.size() && widths[end] <= room;
+		if (!left && !right)
+			return {first, end};
+		const size_t before = selected - first, after = end - selected - 1;
+		if (left && (!right || before < after || (before == after && widths[first - 1] <= widths[end])))
+			room -= widths[--first];
+		else
+			room -= widths[end++];
+	}
+}
+
 std::vector<int> ExternalPanelNavigation::visibleRows(int capacity) const
 {
 	std::vector<int> result;

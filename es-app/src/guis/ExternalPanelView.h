@@ -106,9 +106,14 @@ inline bool parseVisual(const rapidjson::Value& obj, const std::string& type, Ex
 											  "signal","trend","verified","pending","indicator","fields"};
 	if (!fields(obj, common) || !stringField(obj,"kind",v.kind,12,true))
 		return false;
-	if (v.kind == "picker" ? type != "list" :
-		(v.kind == "ranked" || v.kind == "banner" || v.kind == "metrics") ? type != "row" :
-		((v.kind != "identity" && v.kind != "anchor") || (type != "card" && type != "row"))) return false;
+	const bool list = type=="list";
+	const bool row = type=="row";
+	const bool card = type=="card";
+	const bool supported = ((v.kind=="picker" || v.kind=="options") && list)
+		|| (v.kind=="session" && (list || type=="grid"))
+		|| ((v.kind=="ranked" || v.kind=="banner" || v.kind=="metrics") && row)
+		|| ((v.kind=="identity" || v.kind=="anchor") && (row || card));
+	if (!supported) return false;
 	if (!stringField(obj,"prefix",v.prefix,160) || !stringField(obj,"value",v.value,512) ||
 		!stringField(obj,"caption",v.caption,512) || !stringField(obj,"section",v.section,160) ||
 		!stringField(obj,"icon",v.icon,16) || !stringField(obj,"accent",v.accent,6) ||
@@ -140,6 +145,13 @@ inline bool parseVisual(const rapidjson::Value& obj, const std::string& type, Ex
 				!stringValue(pair[0],key,512) || !stringValue(pair[1],value,512)) return false;
 			v.fields.emplace_back(std::move(key),std::move(value));
 		}
+	}
+	if (v.kind=="options")
+	{
+		std::set<std::string> choices;
+		for (const auto& pair : v.fields)
+			if (pair.first.empty() || pair.second.empty() || !choices.insert(pair.first).second) return false;
+		return choices.count(v.value)==1;
 	}
 	return v.kind != "metrics" || v.fields.size() == 2;
 }

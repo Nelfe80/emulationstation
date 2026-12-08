@@ -12,8 +12,10 @@ A client that sees the boolean `PanelRichRows: true` in `/caps` may set a nodeâ€
 | --- | --- |
 | `ranked` | A row. `section` inserts a section heading when it changes, `prefix` labels the rank and `value` aligns the score. `icon: "trophy"`, `trend` (âˆ’1, 0 or +1), `verified`, `pending` and `caption` decorate the row independently. Optional `fields` pairs draw compact marks before the value. `accent` supplies an optional semantic value color. |
 | `identity` | A row or card. `monogram` and optional six-digit RGB `accent` identify a player when no portrait is available. `prefix`, `section` and `caption` describe the seat and player. `signal` draws zero to four bars. `value` displays the supplied latency string when present. |
+| `session` | A list or grid. Its existing container label is the session header above the main tabs. |
+| `options` | A list with up to eight distinct `[key,label]` pairs. `value` identifies the current key. The row of choices is drawn above the records, and existing actions remain responsible for switching. |
 | `anchor` | A trailing row or card that holds focus before a selection. An identity layout keeps its real seat count when this anchor is present. |
-| `metrics` | A row with exactly two `fields` label/value pairs. The `indicator` flag draws a status marker. |
+| `metrics` | A row with exactly two `fields` label/value pairs. The `indicator` flag draws a status marker, and `value` displays the explanatory rule below the cards. |
 | `banner` | A row with its label, optional image and secondary text. |
 | `picker` | A list drawn over up to eight read-only `fields` pairs of context. Its selectable children and all input bindings use normal list navigation. |
 

@@ -101,29 +101,29 @@ void ExternalPanelBrowser::drawTable(float x, float y, float w, float h, float l
 
 	// Share measured column widths across the whole list so the table does not jump when it scrolls.
 	std::vector<float> widths;
-	auto measure = [&](const std::vector<std::string>& cells) {
+	auto measure = [&](const std::vector<std::string>& cells, const std::shared_ptr<Font>& font) {
 		if (cells.size() > widths.size()) widths.resize(cells.size());
 		for (size_t i = 0; i < cells.size(); ++i)
-			widths[i] = std::max(widths[i], std::min(w * .43f, small->sizeText(cells[i]).x() + 2 * pad));
+			widths[i] = std::max(widths[i], std::min(w * .43f, font->sizeText(cells[i]).x() + 2 * pad));
 	};
-	measure(mContent->cells);
-	for (const auto& entry : mRows) measure(entry.node->cells);
+	measure(mContent->cells, small);
+	for (const auto& entry : mRows) measure(entry.node->cells, body);
 	float used = 0;
 	for (auto width : widths) used += width;
 	const float scale = used > w * .63f ? w * .63f / used : 1.f;
 	const float nameWidth = w - used * scale;
-	auto values = [&](const std::vector<std::string>& cells, float top, unsigned int color) {
+	auto values = [&](const std::vector<std::string>& cells, float top, const std::shared_ptr<Font>& font, unsigned int color) {
 		float left = x + nameWidth;
 		for (size_t i = 0; i < cells.size(); ++i)
 		{
 			float width = widths[i] * scale;
-			addText(cells[i], left + pad * .5f, top, width - pad, line, small, color, false, ALIGN_CENTER);
+			addText(cells[i], left + pad * .5f, top, width - pad, line, font, color, false, ALIGN_CENTER);
 			left += width;
 		}
 	};
 	if (!mContent->cells.empty())
 	{
-		values(mContent->cells, y, theme->Group.color);
+		values(mContent->cells, y, small, theme->Group.color);
 		y += line;
 		h -= line;
 	}
@@ -167,8 +167,8 @@ void ExternalPanelBrowser::drawTable(float x, float y, float w, float h, float l
 		}
 		else
 		{
-			addText(node.label, x + inset, y, nameWidth - inset, line, body, color);
-			values(node.cells, y, color);
+			addText(Utils::String::toUpper(node.label), x + inset, y, nameWidth - inset, line, body, color);
+			values(node.cells, y, body, color);
 		}
 	}
 }
@@ -228,14 +228,15 @@ void ExternalPanelBrowser::drawTabs(const ExternalPanelNode& tabs, float y, floa
 		labels.push_back(Utils::String::toUpper(tabs.children[i].label));
 		widths.push_back(std::min(width, font->sizeText(labels.back()).x() + 2 * pad));
 	}
-	// Keep the selected tab completely visible, including with translated names.
-	size_t first = current;
-	float used = widths[current];
-	while (first > 0 && used + widths[first - 1] <= width) used += widths[--first];
-	float x = 0;
-	for (size_t i = first; i < tabs.children.size() && x < width; ++i)
+	const auto range = visibleTabs(widths, current, width);
+	float used = 0;
+	for (size_t i = range.first; i < range.second; ++i) used += widths[i];
+	float x = range.first == 0 ? 0 : (width - used) * (range.second == widths.size() ? 1.f : .5f);
+	float activeX = x;
+	for (size_t i = range.first; i < range.second; ++i)
 	{
 		const auto& tab = tabs.children[i];
+		if (i == current) activeX = x;
 		bool active = i == current && tab.enabled;
 		if (active) mBoxes.push_back({x, y, widths[i], height, theme->Text.selectorColor});
 		auto color = active ? theme->Text.selectedColor : theme->Text.color;
@@ -247,8 +248,7 @@ void ExternalPanelBrowser::drawTabs(const ExternalPanelNode& tabs, float y, floa
 	mBoxes.push_back({0, y + height - rule, width, rule, theme->Text.selectorColor});
 	if (mTabFocus == tabs.id)
 	{
-		float left = used - widths[current];
-		mBoxes.push_back({left, y + height - 2 * rule, widths[current], rule, theme->Text.selectedColor});
+		mBoxes.push_back({activeX, y + height - 2 * rule, widths[current], rule, theme->Text.selectedColor});
 	}
 }
 
@@ -265,23 +265,68 @@ void ExternalPanelBrowser::rebuild()
 	const float line = body->getHeight(1.22f), pad = std::min(mSize.x() * .035f, line * .48f);
 	const float width = mSize.x();
 	const float titleHeight = title->getHeight(1.5f);
-	float y = pad * .6f;
+	// Match the Carbon heading and tab bands at their screen-relative anchors.
+	// A large user-selected menu font may require more space under the title.
+	const float screenH = Renderer::getScreenHeight();
+	const float titleCenter = std::min(mSize.y() * .12f, screenH * .0637f);
+	float y = std::max(0.f, titleCenter - titleHeight * .5f);
 	addText(Utils::String::toUpper(mTitle), pad, y, width - 2 * pad, titleHeight, title, theme->Title.color, false, ALIGN_CENTER);
-	y += titleHeight + pad * .5f;
-	const float tabHeight = body->getHeight(1.4f);
+	y = std::max(y + titleHeight, std::min(mSize.y() * .20f, screenH * .1025f));
+	const bool sessionHeader = mContent && !mContent->label.empty() && !mTabs.empty() &&
+		(mContent->visual.kind == "session" || (!mRows.empty() && mRows.front().node->visual.kind == "identity"));
+	if (sessionHeader)
+	{
+		const float bandHeight = line * 1.8f;
+		const float inset = pad * .65f;
+		auto background = theme->Background.centerColor;
+		mBoxes.push_back({inset, y, width - 2 * inset, bandHeight * .83f, ((background >> 1) & 0x7f7f7f00) | 0xff});
+		const auto& session = mContent->visual;
+		const float faceHeight = bandHeight * .83f;
+		float left = 2 * inset, right = width - left;
+		if (!session.prefix.empty())
+		{
+			const float badgeWidth = std::min(width * .28f, small->sizeText(session.prefix).x() + 2 * inset);
+			const float badgeHeight = std::min(faceHeight, line * .85f);
+			mBoxes.push_back({left, y + (faceHeight - badgeHeight) * .5f, badgeWidth, badgeHeight, theme->Text.color | 0xff});
+			addText(session.prefix, left, y, badgeWidth, faceHeight, small, background | 0xff, false, ALIGN_CENTER);
+			left += badgeWidth + inset;
+		}
+		if (!session.value.empty())
+		{
+			const float countWidth = std::min(width * .24f, body->sizeText(session.value).x() + inset);
+			addText(session.value, right - countWidth, y, countWidth, faceHeight, body, theme->Text.color, false, ALIGN_RIGHT);
+			right -= countWidth + inset;
+		}
+		const bool hasParts = !session.prefix.empty() || !session.value.empty() || !session.caption.empty();
+		addText(hasParts ? session.caption : mContent->label, left, y, right - left, faceHeight, small, theme->Text.color);
+		y += bandHeight;
+	}
+	const float tabHeight = body->getHeight(1.60f);
 	for (const auto* tabs : mTabs)
 	{
 		drawTabs(*tabs, y, tabHeight);
 		y += tabHeight;
 	}
 	if (!mContent) return;
-	if (!mContent->label.empty())
+	// Put game/player context with the detail footer. The ranking and clock
+	// sections then start directly below the tabs, as in their Carbon windows.
+	const bool footerLabel = !mContent->label.empty() && !mRows.empty() &&
+		(mRows.front().node->visual.kind == "ranked" || mRows.front().node->visual.kind == "metrics");
+	if (!mContent->label.empty() && !sessionHeader && !footerLabel)
 	{
 		addText(mContent->label, pad, y, width - 2 * pad, line, small, theme->TextSmall.color);
 		y += line;
 	}
+	if (mContent->visual.kind == "options")
+		y += drawOptions(0, y, width, line);
 	float h = mSize.y() - pad - y;
 	if (h < line) return;
+	if (footerLabel)
+	{
+		h -= line;
+		addText(mContent->label, pad, y + h, width - 2 * pad, line, small, theme->Text.color);
+		if (h < line) return;
+	}
 	if (mCursor >= 0 && h >= line * 4)
 	{
 		const auto& description = mRows[mCursor].node->description;
