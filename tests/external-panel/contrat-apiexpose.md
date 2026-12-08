@@ -23,11 +23,30 @@ Lire localement `GET http://127.0.0.1:1234/caps`. Exiger HTTP 200 avec un objet 
 | Actualisation de la présentation d’un jeu, si utilisée | Booléen `RefreshGamePresentation: true` et journal compatible pour suivre la commande. Cette capacité est indépendante de la navigation. |
 | Notification, badge ou progression pendant la navigation | Entiers `PresentationOverlay: 1` et `Events: 2`. Un overlay laisse les entrées à la vue active. |
 | Scène avant une partie, choix du joueur, libération du lancement ou résultats et revanche | Entiers `PresentationScene: 1` et `Events: 2`. Le client doit pouvoir identifier le jeu sélectionné. Une scène de résultats exige aussi la session ES restaurée. |
+| Session NelfePlay avec profil imposé, sur Windows | Entiers `LaunchSession: 1` et `Events: 2`, sélection prête et emulatorLauncher compatible installé à côté d’ES. |
 | Données sociales et visibilité intégrées dans le thème | Entiers `ThemeDataBindings: 1` et `Events: 2`. Le thème déclare les clés qu’il affiche. |
 
 Les routes natives sont destinées au service local. Le service dialogue avec ES sur la boucle locale IPv4. Les clients distants continuent d’utiliser les routes publiques d’APIExpose.
 
 Pour une demande avec plusieurs réponses, APIExpose fournit une modale générique et associe chaque identifiant de choix à sa propre action. Le fork expose également les compositions libres, les écrans de résultats et les valeurs dynamiques d’un thème. Le lancement depuis une scène utilise la commande du système configuré dans ES. Les modes qui nécessitent un cœur, un replay ou des options réseau spécifiques conservent leur parcours tant qu’une capacité compatible ne prend pas en charge ces paramètres. [Protocole de présentation et exemples de choix](presentation.md) · [Périmètre d’emulatorLauncher et évolutions envisagées](lancement-retrobat.md)
+
+## Lancement d’une session NelfePlay sur Windows
+
+Sur une installation qui autorise cette intégration, APIExpose vérifie le profil, le binaire du lanceur et les capacités avant de choisir son parcours. Avec ES classique, l’option désactivée ou une dépendance incompatible, il utilise son lancement existant. La libération d’une scène v1 garde sa commande habituelle. Le client peut traiter un jeu local déjà sélectionné directement dans sa liste d’origine ou dans une collection.
+
+Lire l’epoch et la sélection stable de `GET /events`. APIExpose prépare un manifeste à usage unique dans `%LOCALAPPDATA%\RetroBat\launch-sessions\<sessionId>.json` puis envoie une seule requête `POST /launch-session` sur la boucle locale. Exemple pour un jeu sélectionné dans les favoris.
+
+```json
+{"sessionId":"a37596bc00794174b820238343788b9e","epoch":"17967177403990000","system":"snes","path":"D:/RetroBat/roms/snes/Europe/Exemple.zip"}
+```
+
+Les quatre champs sont des chaînes obligatoires. L’identifiant compte 32 chiffres hexadécimaux minuscules. L’epoch est la chaîne opaque du processus ES, `system` est le système d’origine et `path` le chemin du catalogue avec sa casse. Le corps UTF-8 est limité à 16 Kio. ES rejette les champs inconnus, en double ou de type inattendu. Les paramètres métier (cœur, rôle, ports et données de connexion) sont échangés entre APIExpose et emulatorLauncher.
+
+HTTP 202 renvoie `requestId`. Le journal donne ensuite `command-result [requestId, "launch-session", sessionId, erreur]`. Une erreur vide signifie qu’ES a accepté la transition. Sur le fil d’interface, ES vérifie l’epoch, la sélection stabilisée, l’unicité de la demande et la commande configurée. Les erreurs comprennent `epoch-changed`, `session-consumed`, `frontend-not-ready`, `selection-changed`, `unsupported-game`, `launcher-unavailable` et `expired`. Les vérifications ES du jeu (y compris les éventuelles confirmations de BIOS et de format) s’appliquent encore. Le même identifiant accepté est consommé jusqu’au redémarrage d’ES.
+
+ES vérifie que la commande du système appelle le fichier `emulatorLauncher.exe` adjacent à son propre exécutable et que son SHA-256 correspond au fichier voisin `emulatorLauncher.session-v1.sha256`. Juste avant le départ, ES contrôle de nouveau la commande développée et garde le lanceur vérifié ouvert pendant l’exécution. Une modification incompatible déclenche `launch-session-rejected [sessionId, "launcher-unavailable"]`. ES transmet la ROM, les options de la commande du système et les mappings habituels, auxquels il ajoute `-launchsession <sessionId>`. Le manifeste détermine le rôle réseau pour cette partie, y compris quand la création automatique de lobby ES est activée.
+
+Pour cette demande, `game-launching [path, system, title, sessionId]` associe l’identifiant client à la séquence ES de lancement. Les événements de processus et de restauration existants gardent cette dernière séquence. La confirmation du lanceur (`<sessionId>.started.json` et son `launcherPid`) permet au client d’identifier le processus. APIExpose reste responsable du suivi des pairs, des sièges et des résultats. Après un envoi ambigu ou accepté, une reprise doit observer le journal et le reçu. Lancer une seconde commande pourrait doubler le démarrage.
 
 ## Navigation et identité du jeu
 

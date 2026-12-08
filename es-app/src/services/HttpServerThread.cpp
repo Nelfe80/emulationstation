@@ -17,6 +17,9 @@
 #include "Scripting.h"
 #include "guis/GuiExternalPanel.h"
 #include "services/ExternalNavigation.h"
+#include "services/ExternalLaunchSession.h"
+#include "services/SessionLauncherWin32.h"
+#include "Paths.h"
 #include "services/ExternalOverlay.h"
 #include "services/ExternalThemeDataRequest.h"
 #include "guis/GuiExternalScene.h"
@@ -1016,6 +1019,47 @@ void HttpServerThread::run()
 	});
 
 	
+#ifdef WIN32
+	mHttpServer->Post("/launch-session", [this](const httplib::Request& req, httplib::Response& res)
+	{
+		if (!isExternalApiAllowed(req, res)) return;
+		ExternalLaunchSession session;
+		if (!ExternalLaunchSession::parse(req.body, session))
+		{
+			res.status = 400;
+			return;
+		}
+		auto window = mWindow;
+		postExternalCommand(window, "launch-session", session.id, [window, session]() -> std::string
+		{
+			// UI-thread only. A consumed ID cannot launch twice in this ES process,
+			// including after a cancelled dialog or a late retry after game exit.
+			static std::set<std::string> used;
+			if (session.epoch != Scripting::getEvents(0, "").epoch) return "epoch-changed";
+			if (used.count(session.id)) return "session-consumed";
+			if (window->isSleeping() || !ViewController::hasInstance()) return "frontend-not-ready";
+			auto controller = ViewController::get();
+			auto selection = controller->getExternalSelection();
+			auto game = controller->settledExternalGame(selection);
+			if (!game || !session.matchesSelection(selection))
+				return "selection-changed";
+			auto source = game->getSourceFileData();
+			if (!source || source->isRemote() || source->getSystem()->hasPlatformId(PlatformIds::IMAGEVIEWER))
+				return "unsupported-game";
+			auto configured = source->getSystem()->getLaunchCommand(game->getEmulator(), game->getCore());
+			configured = Utils::String::replace(configured, "%HOME%", Paths::getHomePath());
+			SessionLauncherWin32 launcher;
+			if (!SessionLauncherWin32::isExpectedCommand(configured) || !launcher.verify())
+				return "launcher-unavailable";
+			used.insert(session.id);
+			LaunchGameOptions options;
+			options.externalLaunchSession = session.id;
+			controller->launch(game, options);
+			return {};
+		}, res);
+	});
+#endif
+
 	mHttpServer->Post("/navigate", [this](const httplib::Request& req, httplib::Response& res)
 	{
 		if (!isExternalApiAllowed(req, res))

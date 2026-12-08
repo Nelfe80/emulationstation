@@ -40,9 +40,13 @@ Recette à conserver pour le futur transport de session : hôte en place 2, invi
 [plan243]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/6906893be898ffd395a5fc96554132550eced54f/src/RetroBat.Api/Multiplayer/MultiplayerLaunchPlan.cs
 [planTests243]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/6906893be898ffd395a5fc96554132550eced54f/tests/RetroBat.Api.Tests/MultiplayerLaunchPlanTests.cs
 
-## Évolutions nécessaires pour les modes spécialisés
+## Suite de l’intégration NelfePlay
 
-1. **ES et APIExpose** — Pour une partie qui impose des paramètres, prévoir une commande de lancement **typée et limitée à une session**, annoncée par une capacité propre. Elle pourrait identifier la ROM du catalogue, une paire émulateur/cœur autorisée, le rôle netplay et les paramètres que le lanceur installé reconnaît. La capacité de scène v1 ne promet pas ces options. Le client garde son chemin existant pour ces cas.
+Le fork ES propose désormais la capacité optionnelle `LaunchSession: 1` pour remettre une session NelfePlay préparée au lanceur Windows. Le protocole, les acquittements, les contrôles du binaire associé et la reprise figurent dans le [contrat d’intégration](contrat-apiexpose.md#lancement-dune-session-nelfeplay-sur-windows). Le manifeste porte les paramètres réseau et le cœur. Les modes replay, rendu et capture parallèle conservent leurs parcours spécialisés.
+
+## Perspectives pour les autres modes spécialisés
+
+1. **ES et APIExpose** — Chaque extension à un autre mode nécessite un profil identifié et pris en charge par le lanceur installé. La scène v1 continue de libérer une partie configurée dans ES.
 2. **emulatorLauncher** — Le jeu ordinaire et le netplay que le générateur sait déjà produire n’exigent pas de changement du lanceur. Pour faire migrer la lecture BSV, le rendu et le spectateur isolé, il faudrait exposer ou certifier des profils dédiés : lecture jusqu’à la fin du film, configuration privée, destination de capture, comportement du focus et identification du processus enfant. Le générateur officiel audité ne propose pas de contrat commun couvrant cet ensemble.
 3. **Cycle de vie** — Si la synchronisation exige un émulateur prêt, une première image ou des pairs connectés, la confirmation doit provenir du composant qui peut les observer, avec un identifiant de session. En cas de réponse perdue, relire le journal et l’état connu avant toute nouvelle décision. Un lancement automatique de secours après une réponse ambiguë peut créer deux émulateurs.
 4. **Compatibilité** — Sur ES historique, avec l’extension coupée ou avec des capacités partielles, garder le chemin APIExpose déjà éprouvé pour l’action concernée. La désactivation du mode expérimental permet de retrouver le comportement habituel de la borne.
