@@ -98,7 +98,7 @@ jobs:
           @(
             'Experimental native-frontend-integration test build'
             'Target: Windows x64 / MSVC Release / RETROBAT=ON'
-            'Source commit: 586c4e554f8b4135f6d2cfa69bcba02f30a0d925'
+            'Source commit: f4fc176a2fded42e2cfdea9344c81749f0224a28'
             'Validation build only; not a release'
             "Build commit: $env:GITHUB_SHA"
             'Windows dependencies: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d'
