@@ -40,7 +40,7 @@ jobs:
       GALLERY_1280: '1'
       GALLERY_MESSAGES_ONLY: ${{ (inputs.focus_only || contains(github.event.head_commit.message, '[gallery-focus]')) && '1' || '0' }}
       GALLERY_FALLBACK_ONLY: ${{ (inputs.fallback_only || contains(github.event.head_commit.message, '[gallery-extra]')) && '1' || '0' }}
-      ES_BINARY_RUN: ${{ inputs.es_binary_run || ((inputs.fallback_only || contains(github.event.head_commit.message, '[gallery-extra]')) && '48099960329') || '' }}
+      ES_BINARY_RUN: ${{ inputs.es_binary_run || ((inputs.fallback_only || contains(github.event.head_commit.message, '[gallery-extra]') || contains(github.event.head_commit.message, '[gallery-full]')) && '48099960329') || '' }}
       VIEW_THEME: carbon
       LAUNCHER_RUN: '48005364988'
     steps:
@@ -67,6 +67,10 @@ jobs:
           Copy-Item tests/presentation-gallery/*.cs api-source/tests/harness/native-views/ -Force
           dotnet build api-source/tests/harness/native-views/NativeViews.csproj -c Release -o "$env:RUNNER_TEMP/viewprobe"
       - name: Install the original RetroBat and software graphics fixtures
+        env:
+          # The pinned installer uses a nonempty ES_RUN to install software OpenGL on Windows.
+          # The capture independently verifies the selected executable and its source trees.
+          ES_RUN: ${{ env.ES_BINARY_RUN || github.run_id }}
         run: ./api-source/bench-source/tests/launch-bench/install.ps1
       - name: Capture Carbon in EmulationStation and APIExpose
         working-directory: api-source
