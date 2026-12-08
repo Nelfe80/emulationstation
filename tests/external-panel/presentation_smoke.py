@@ -65,12 +65,15 @@ def event_since(journal, name, prefix, after):
                  e["event"] == name and e["args"][:len(prefix)] == prefix), None)
 
 
-def layout(color):
-    return {"elements": [
+def layout(color, font_role=None):
+    result = {"elements": [
         {"type": "rect", "id": "background", "x": .2, "y": .1, "w": .3, "h": .2, "color": color},
         {"type": "text", "id": "name", "x": .2, "y": .3, "w": .3, "h": .1, "text": "Player"},
         {"type": "gauge", "id": "progress", "x": .2, "y": .45, "w": .3, "h": .05, "value": .5}
     ]}
+    if font_role is not None:
+        result["elements"][1]["fontRole"] = font_role
+    return result
 
 
 def run(home):
@@ -90,9 +93,13 @@ def run(home):
         for key in ("PresentationOverlay", "PresentationScene", "ThemeDataBindings"):
             check(caps.get(key) == 1, "Missing capability " + key)
 
+        check(caps.get("PresentationMenuFonts") is True, "Missing optional menu font support")
+        for role in ("unknown", "", "art/fonts/title.ttf", 1):
+            request("POST", "/overlay", 400, {"id": "invalid-role", "layout": layout("59C73BFF", role)})
+
         journal = Journal(9)
         events = EventJournal("presentation")
-        overlay = {"id": "badge", "layout": layout("59C73BFF"), "leaseSeconds": 10}
+        overlay = {"id": "badge", "layout": layout("59C73BFF", "title"), "leaseSeconds": 10}
         opened = journal.command("POST", "/overlay", overlay, "overlay.open", "badge")
         badge = next(e["sequence"] for e in opened if e["event"] == "overlay-opened")
         eventually(lambda: frame_contains((89,199,59)), "Passive overlay not rendered")
@@ -102,6 +109,7 @@ def run(home):
             return current if current and current["sequence"] != initial["sequence"] else None
         eventually(moved, "An overlay took input away from the game list")
         overlay_url = "/overlay/badge?instance=" + str(badge)
+        journal.command("PATCH", overlay_url, {"layout": layout("59C73BFF", "body")}, "overlay.patch", "badge")
         journal.command("PATCH", overlay_url, {"layout": layout("E531A6FF")}, "overlay.patch", "badge")
         eventually(lambda: frame_contains((229,49,166)), "Overlay replacement was not drawn")
         journal.command("DELETE", overlay_url, None, "overlay.close", "badge")

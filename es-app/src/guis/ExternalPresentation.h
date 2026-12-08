@@ -13,7 +13,9 @@
 struct ExternalPresentationElement
 {
 	enum class Type { Rect, Text, Image, Gauge };
+	enum class FontRole { Default, Title, Body };
 	Type type = Type::Rect;
+	FontRole fontRole = FontRole::Default;
 	std::string id, text, path;
 	float x = 0, y = 0, w = 0, h = 0;
 	unsigned int color = 0xFFFFFFFF, trackColor = 0x404040FF;

@@ -1,5 +1,6 @@
 #include "guis/ExternalPresentation.h"
 
+#include "ThemeData.h"
 #include "components/ImageComponent.h"
 #include "components/TextComponent.h"
 #include "guis/ExternalPanelView.h"
@@ -69,11 +70,19 @@ namespace
 		if (type != "text") return false;
 		result.type = Type::Text;
 		std::string align = "left";
-		if (!fields(obj, {"id","type","x","y","w","h","text","color","align","fontSize"}) ||
+		if (!fields(obj, {"id","type","x","y","w","h","text","color","align","fontSize","fontRole"}) ||
 			!obj.HasMember("text") || !stringField(obj, "text", result.text, 2048) ||
 			!readColor(obj, "color", result.color) || !stringField(obj, "align", align, 6) ||
 			(obj.HasMember("fontSize") && (!fraction(obj, "fontSize", result.fontSize) || result.fontSize <= 0 || result.fontSize > 0.25f)))
 			return false;
+		if (obj.HasMember("fontRole"))
+		{
+			std::string role;
+			if (!stringField(obj, "fontRole", role, 5, true)) return false;
+			if (role == "title") result.fontRole = ExternalPresentationElement::FontRole::Title;
+			else if (role == "body") result.fontRole = ExternalPresentationElement::FontRole::Body;
+			else return false;
+		}
 		if (align == "center") result.align = ALIGN_CENTER;
 		else if (align == "right") result.align = ALIGN_RIGHT;
 		else if (align != "left") return false;
@@ -163,7 +172,7 @@ void ExternalPresentation::replace(const ExternalPresentationLayout& layout)
 			}
 			if (prev.x == spec.x && prev.y == spec.y && prev.w == spec.w && prev.h == spec.h &&
 				prev.text == spec.text && prev.path == spec.path && prev.color == spec.color &&
-				prev.align == spec.align && prev.fontSize == spec.fontSize)
+				prev.align == spec.align && prev.fontSize == spec.fontSize && prev.fontRole == spec.fontRole)
 				visual.component = old->component;
 		}
 		if (!visual.component) buildComponent(visual);
@@ -178,7 +187,15 @@ void ExternalPresentation::buildComponent(Visual& visual)
 	const float x = e.x * mSize.x(), y = e.y * mSize.y(), w = e.w * mSize.x(), h = e.h * mSize.y();
 	if (e.type == Type::Text)
 	{
-		auto font = Font::get(std::max(1, static_cast<int>(e.fontSize * mSize.y())));
+		const int size = std::max(1, static_cast<int>(e.fontSize * mSize.y()));
+		std::shared_ptr<Font> menuFont;
+		if (e.fontRole != ExternalPresentationElement::FontRole::Default)
+		{
+			const auto& menu = ThemeData::getMenuTheme();
+			if (menu)
+				menuFont = e.fontRole == ExternalPresentationElement::FontRole::Title ? menu->Title.font : menu->Text.font;
+		}
+		auto font = menuFont ? Font::get(size, menuFont->getPath()) : Font::get(size);
 		auto text = std::make_shared<TextComponent>(mWindow, e.text, font, e.color, e.align);
 		text->setSize(w, h);
 		text->setPosition(x, y);

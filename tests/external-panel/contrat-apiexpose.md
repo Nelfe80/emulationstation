@@ -21,6 +21,7 @@ Lire localement `GET http://127.0.0.1:1234/caps`. Exiger HTTP 200 avec un objet 
 | Navigation directe avec confirmation | Entiers `FrontendNavigation: 1` et `Events: 2`, puis lecture effective de `GET /events`. |
 | Invitation avec volet latéral, listes ou onglets et actions à la manette | Capacités de navigation ci-dessus, entier `NativePanels: 3` et booléens `DockedPanel: true`, `DynamicComponentTree: true`, `InputActionMap: true`. |
 | Actualisation de la présentation d’un jeu, si utilisée | Booléen `RefreshGamePresentation: true` et journal compatible pour suivre la commande. Cette capacité est indépendante de la navigation. |
+| Police de menu du thème sur les textes d’une scène ou d’un overlay | Booléen `PresentationMenuFonts: true`, en plus de la capacité de la surface. Envoyer `fontRole` avec `title` ou `body`. Si la capacité manque, omettre ce champ et garder la même présentation. |
 | Notification, badge ou progression pendant la navigation | Entiers `PresentationOverlay: 1` et `Events: 2`. Un overlay laisse les entrées à la vue active. |
 | Scène avant une partie, choix du joueur, libération du lancement ou résultats et revanche | Entiers `PresentationScene: 1` et `Events: 2`. Le client doit pouvoir identifier le jeu sélectionné. Une scène de résultats exige aussi la session ES restaurée. |
 | Session NelfePlay avec profil imposé, sur Windows | Entiers `LaunchSession: 1` et `Events: 2`, sélection prête et emulatorLauncher compatible installé à côté d’ES. |

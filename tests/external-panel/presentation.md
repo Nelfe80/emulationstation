@@ -73,6 +73,8 @@ Les opérations du journal sont `overlay.open`, `overlay.patch` et `overlay.clos
 | `image` | `path` obligatoire, absolu, vers un fichier local déjà présent sur la borne, 2 048 octets au plus pour le chemin. PNG, JPG, JPEG, WEBP ou GIF de 8 Mio maximum. L’image est centrée dans le rectangle. APIExpose peut employer cette primitive pour les portraits et les badges. |
 | `gauge` | `value` obligatoire de 0 à 1. `color` et `trackColor` règlent le remplissage et le fond. `animateMs` entre 0 et 5 000 interpole une mise à jour de la jauge de même identifiant. |
 
+Quand `GET /caps` annonce `"PresentationMenuFonts": true`, un élément `text` peut aussi porter `"fontRole":"title"` ou `"fontRole":"body"`. ES charge respectivement la police du titre de menu ou du texte de menu du thème actif, à la taille de `fontSize`. Une mise à jour peut changer le rôle d’un élément existant. Sans rôle, ES utilise sa police de présentation habituelle. Le client omet ce champ si la capacité est absente. Les autres valeurs et types de rôle donnent HTTP 400.
+
 `layout.fadeMs` accepte un entier de 0 à 2 000 pour le fondu à l’ouverture. Une mise à jour envoie un instantané complet de `layout`. Renvoyer les éléments qui doivent rester visibles et garder l’identifiant des jauges à animer. La scène emploie un fond noir, l’overlay laisse voir ES entre les éléments.
 
 ## Scène avant lancement et écran de résultats
