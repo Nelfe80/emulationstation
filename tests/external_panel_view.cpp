@@ -66,6 +66,10 @@ int main()
 	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"picker","kind":"picker"}})", decorated));
 	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"picker","command":"play"}})", decorated));
 	assert(decorated.visual.kind == "picker" && decorated.visual.fields.size() == 1);
+	assert(parseView(R"({"id":"p","type":"list","visual":{"kind":"options","value":"1","fields":[["0","Global"],["1","Any%"]]}})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"options","value":"2","fields":[["1","Any%"]]}})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"options","value":"1","fields":[["1","Any%"],["1","All"]]}})", decorated));
+	assert(parseView(R"({"id":"p","type":"grid","visual":{"kind":"session"}})", decorated));
 
 	std::vector<ExternalPanelBinding> actions;
 	assert(parseActions(R"([

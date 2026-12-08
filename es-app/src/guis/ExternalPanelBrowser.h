@@ -36,6 +36,7 @@ class ExternalPanelBrowser : public GuiComponent, private ExternalPanelNavigatio
 	void addImage(const std::string& path, float x, float y, float w, float h);
 	std::shared_ptr<Font> panelFont(const std::shared_ptr<Font>& base, float minimumFraction) const;
 	void drawTabs(const ExternalPanelNode& tabs, float y, float height);
+	float drawOptions(float x, float y, float w, float line);
 	bool drawStructuredTable(float x, float y, float w, float h, float line);
 	bool drawStructuredCards(float x, float y, float w, float h, float line);
 	void drawTable(float x, float y, float w, float h, float line);

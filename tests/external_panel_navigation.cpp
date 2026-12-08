@@ -4,6 +4,7 @@
 
 struct NavigationProbe : ExternalPanelNavigation
 {
+	using ExternalPanelNavigation::visibleTabs;
 	std::vector<std::string> visibleIds(int capacity) const
 	{
 		std::vector<std::string> ids;
@@ -15,6 +16,13 @@ struct NavigationProbe : ExternalPanelNavigation
 
 int main()
 {
+	using Range = std::pair<size_t, size_t>;
+	const std::vector<float> widths{30, 50, 40, 20, 70};
+	assert(NavigationProbe::visibleTabs(widths, 0, 74) == Range(0, 1)); // No fragment of the second label.
+	assert(NavigationProbe::visibleTabs(widths, 2, 110) == Range(1, 4)); // Both full neighbors.
+	assert(NavigationProbe::visibleTabs(widths, 4, 105) == Range(3, 5)); // The last selected tab stays visible.
+	assert(NavigationProbe::visibleTabs({100, 30}, 0, 100) == Range(0, 1)); // A long translated label fills the rail.
+	assert(NavigationProbe::visibleTabs(widths, 0, 210) == Range(0, 5));
 	const char* json = R"({"id":"root","type":"tabs","children":[
 		{"id":"score","type":"tab","label":"Scores","children":[{"id":"list","type":"list","children":[
 			{"id":"today","type":"group","children":[{"id":"a","type":"row"},{"id":"unavailable","type":"row","enabled":false}]},

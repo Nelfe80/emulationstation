@@ -36,6 +36,7 @@ class ExternalPanelNavigation
 	};
 
 	std::vector<int> visibleRows(int capacity) const;
+	static std::pair<size_t, size_t> visibleTabs(const std::vector<float>& widths, size_t selected, float available);
 	ExternalPanelNode mRoot;
 	std::map<std::string, std::string> mSelections;
 	std::string mTabFocus;

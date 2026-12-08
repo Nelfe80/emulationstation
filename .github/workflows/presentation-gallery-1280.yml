@@ -29,7 +29,7 @@ permissions:
   actions: read
 
 env:
-  API_REVISION: 36d1cfc1528b55e2ec4ccfbc8c6694105b30853c
+  API_REVISION: 22f7c3502728393491ac4f7947618c72a6e3d46c
 
 jobs:
   gallery:

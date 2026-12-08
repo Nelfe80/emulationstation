@@ -49,6 +49,19 @@ jobs:
           if errorlevel 1 exit /b 1
           session-pair.exe
           if errorlevel 1 exit /b 1
+      - name: Test structured panel protocol and tab navigation
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /utf-8 /std:c++17 /Ibatocera-emulationstation-win32-dependencies\rapidjson\include source\tests\external_panel_view.cpp /Fepanel-view.exe
+          if errorlevel 1 exit /b 1
+          panel-view.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /utf-8 /std:c++17 /Ibatocera-emulationstation-win32-dependencies\rapidjson\include source\tests\external_panel_navigation.cpp source\es-app\src\guis\ExternalPanelNavigation.cpp /Fepanel-navigation.exe
+          if errorlevel 1 exit /b 1
+          panel-navigation.exe
+          if errorlevel 1 exit /b 1
       - name: Configure a Release x64 build for RetroBat
         run: cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DRETROBAT=ON -DGL=ON -DCEC=OFF
       - name: Build
