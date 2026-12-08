@@ -7,6 +7,11 @@ on:
       - .github/workflows/presentation-gallery-1280.yml
       - tests/presentation-gallery/**
   workflow_dispatch:
+    inputs:
+      focus_only:
+        type: boolean
+        default: false
+        description: "Capture the focus and message transitions only"
 
 permissions:
   contents: read
@@ -19,6 +24,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GALLERY_1280: '1'
+      GALLERY_MESSAGES_ONLY: ${{ (inputs.focus_only || contains(github.event.head_commit.message, '[gallery-focus]')) && '1' || '0' }}
       VIEW_THEME: carbon
       ES_RUN: '48021736990'
       LAUNCHER_RUN: '48005364988'

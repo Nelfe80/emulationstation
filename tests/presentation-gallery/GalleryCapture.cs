@@ -101,7 +101,76 @@ internal static class GalleryCapture
             }
         }
 
-        foreach (var sample in catalog)
+        async Task CaptureMessages()
+        {
+            // Low-power mode needs one real input to resume redrawing on the classic request.
+            // Measure new light text in the actual popup region, not just an accepted HTTP response.
+            var observations = new List<object>();
+            foreach (var dialog in new[] { false,true })
+            {
+                var id = dialog ? "message" : "notification";
+                var label = dialog ? "Message à acquitter" : "Notification";
+                var message = dialog ? "Confirmer le retour au salon ?" : "La session est prête.";
+                foreach (var isNative in new[]{true,false})
+                {
+                    var side = isNative ? "es-native" : "apiexpose";
+                    await Attempt(id + "/" + side, async () =>
+                    {
+                        var bounds = (dialog,isNative) switch
+                        {
+                            (false,true) => Rectangle.FromLTRB(726,70,1250,196),
+                            (false,false) => Rectangle.FromLTRB(525,22,755,86),
+                            (true,true) => Rectangle.FromLTRB(156,447,1125,606),
+                            _ => Rectangle.FromLTRB(413,438,860,617)
+                        };
+                        using var before = Region(bounds);
+                        var elapsed = Stopwatch.StartNew();
+                        EsPresentationEvent? instance=null;
+                        if (isNative)
+                        {
+                            if (!await messages.TryShowAsync(dialog,message,default)) throw new IOException("Native message declined");
+                            instance=await Event(dialog?"panel-opened":"overlay-opened",
+                                a=>a[0].StartsWith(dialog?"message.":"notify."),15);
+                        }
+                        else
+                        {
+                            using var response=await http.PostAsync(dialog?"messagebox":"notify",new StringContent(message,Encoding.UTF8,"text/plain"));
+                            response.EnsureSuccessStatusCode();
+                            if (!dialog)
+                            {
+                                // Wake the frontend SDL loop with a harmless cursor motion.
+                                GetCursorPos(out var pointer);
+                                SetCursorPos(pointer.X == 0 ? 1 : pointer.X-1,pointer.Y);
+                                SetCursorPos(pointer.X,pointer.Y);
+                                // The fixture has one game. This wakes game-list rendering without changing selection.
+                                await Input("down");
+                            }
+                        }
+                        int NewText()
+                        {
+                            using var frame=Region(bounds);
+                            return TextPixels(before,frame);
+                        }
+                        await Wait(()=>NewText()>=65, "Text never painted: "+id+"/"+side,28);
+                        await Save("messages",id,label,side,isNative?"EmulationStation":"ES · commande classique d’APIExpose");
+                        using var frame = new Bitmap(Path.Combine(root,"messages",id,side+".png"));
+                        using var viewport=frame.Clone(bounds,PixelFormat.Format24bppRgb);
+                        var pixels=TextPixels(before,viewport);
+                        if (pixels<65) throw new InvalidDataException($"Saved image has no visible message ({pixels} samples).");
+                        observations.Add(new {id,side,visibleTextSamples=pixels,waitMs=elapsed.ElapsedMilliseconds});
+                        File.WriteAllText(Path.Combine(root,"message-visibility.json"),JsonSerializer.Serialize(observations));
+                        if(dialog) await Input(isNative?"b":"a");
+                        if(instance is not null) await Event(dialog?"panel-closed":"overlay-closed",a=>a[0]==instance.Args[0],18);
+                        // Wait for the previous toast or dialog to leave the screen before the next one.
+                        await Wait(()=>NewText()<20,"Message did not retire: "+id+"/"+side,35);
+                        await Task.Delay(350);
+                    });
+                }
+            }
+        }
+        bool targeted=Environment.GetEnvironmentVariable("GALLERY_MESSAGES_ONLY") == "1";
+
+        if (!targeted) foreach (var sample in catalog)
         {
             if (!sample.Native)
             {
@@ -147,12 +216,14 @@ internal static class GalleryCapture
             finally { native.Fermer(); await Wait(() => !native.NativeOwnsInput,"Extended release",28); }
             try
             {
-                Show(classic,rankingCase.Model);
+                var content=(Contenu)rankingCase.Model;
+                Show(classic,content with { NousAvonsLaMain=false });
                 // Opening the legacy left pane keeps focus with the Extended menu until explicitly requested.
                 await Task.Delay(950);
                 if (!classic.Affiche) throw new IOException("Classic dock absent");
                 await Save("extended","menu","Options étendues · focus menu","apiexpose","ES + APIExpose WinForms");
-                await Wait(() => classic.PrendreLeFocus(),"Classic dock focus");
+                await Wait(() => classic.PrendreLeFocus() && classic.EstAuPremierPlan(),"Classic dock focus");
+                classic.Montrer(content with { NousAvonsLaMain=true });
                 await Save("extended","panel","Options étendues · focus volet","apiexpose","ES + APIExpose WinForms");
             }
             finally { classic.Fermer(); }
@@ -161,30 +232,16 @@ internal static class GalleryCapture
             await Event("game-options-closed",a => a[0] == menu.Sequence.ToString(),10);
         });
 
+        if (targeted)
+        {
+            await CaptureMessages();
+            SaveManifest();
+            if (failures.Count > 0) throw new InvalidDataException(string.Join("\n",failures));
+            return;
+        }
         foreach (var sample in catalog) await Attempt(sample.Id + "/apiexpose", () => CaptureClassic(sample));
         await Task.Delay(350);
-        foreach (var dialog in new[] { false,true })
-        {
-            var id = dialog ? "message" : "notification";
-            var label = dialog ? "Message à acquitter" : "Notification";
-            var message = dialog ? "Confirmer le retour au salon ?" : "La session est prête.";
-            await Attempt(id + "/es-native", async () =>
-            {
-                if (!await messages.TryShowAsync(dialog,message,default)) throw new IOException("Native message declined");
-                var opened = await Event(dialog ? "panel-opened" : "overlay-opened", a => a[0].StartsWith(dialog ? "message." : "notify."),15);
-                await Save("messages",id,label,"es-native","EmulationStation");
-                if (dialog) await Input("b");
-                await Event(dialog ? "panel-closed" : "overlay-closed", a => a[0] == opened.Args[0],15);
-            });
-            await Attempt(id + "/apiexpose", async () =>
-            {
-                using var response = await http.PostAsync(dialog ? "messagebox" : "notify",new StringContent(message,Encoding.UTF8,"text/plain"));
-                response.EnsureSuccessStatusCode();
-                await Save("messages",id,label,"apiexpose","ES · commande classique d’APIExpose");
-                if (dialog) { await Input("a"); await Task.Delay(500); }
-                else await Task.Delay(5500);
-            });
-        }
+        await CaptureMessages();
 
         await Attempt("results", async () =>
         {
@@ -262,6 +319,31 @@ internal static class GalleryCapture
                 new ContenuMultiplayer(["Salon"],0,true,"","", "",null,[],-1,"","",[],PleinEcran:true,Lancement:launch) { NativeRom=rom },false);
         }
     }
+
+    private static Bitmap Region(Rectangle area)
+    {
+        var image=new Bitmap(area.Width,area.Height,PixelFormat.Format24bppRgb);
+        using var g=Graphics.FromImage(image);
+        g.CopyFromScreen(area.Location,Point.Empty,area.Size);
+        return image;
+    }
+
+    private static int TextPixels(Bitmap before, Bitmap now)
+    {
+        int count=0;
+        for(int y=0;y<now.Height;y+=2) for(int x=0;x<now.Width;x+=2)
+        {
+            var a=before.GetPixel(x,y);
+            var b=now.GetPixel(x,y);
+            var light=Math.Min(b.R,Math.Min(b.G,b.B));
+            if (light > 95 && Math.Max(b.R,Math.Max(b.G,b.B))-light<25 &&
+                light-Math.Min(a.R,Math.Min(a.G,a.B))>35) count++;
+        }
+        return count;
+    }
+
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point p);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x,int y);
 
     private static async Task<byte[]> CaptureCartridge()
     {
