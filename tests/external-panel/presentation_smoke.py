@@ -34,6 +34,13 @@ def prepare(home):
     systems = ET.parse(config).getroot()
     for item in systems.findall("system"):
         item.find("command").text = shlex.join([sys.executable, str(launcher)]) + ' %ROM% "%SYSTEM%"'
+    # Two distinct shipped fonts make a role-only PATCH observable in the captured glyphs.
+    theme = """<theme><formatVersion>7</formatVersion><view name="menu">
+        <menuText name="menutitle"><fontPath>:/Rubik-Regular.ttf</fontPath></menuText>
+        <menuText name="menutext"><fontPath>:/ubuntu_condensed.ttf</fontPath></menuText>
+        </view></theme>"""
+    for item in systems.findall("system"):
+        (Path(item.findtext("path")) / "theme.xml").write_text(theme, encoding="utf-8")
     write_xml(config, systems)
 
 
@@ -47,10 +54,20 @@ def eventually(read, description, seconds=8):
     raise SmokeFailure(description)
 
 
-def frame_contains(color):
+def capture():
     image = subprocess.check_output(["import", "-window", "root", "-depth", "8", "png:-"])
-    pixels = Image.open(io.BytesIO(image)).convert("RGB")
+    return Image.open(io.BytesIO(image)).convert("RGB")
+
+
+def frame_contains(color):
+    pixels = capture()
     return dict((rgb, count) for count, rgb in pixels.getcolors(pixels.width * pixels.height)).get(color, 0) > 500
+
+
+def font_pixels():
+    # Marker color appears only on our title. Compare its shape independently of the game list.
+    image = capture()
+    return {i for i, rgb in enumerate(image.getdata()) if rgb == (19, 226, 250)}
 
 
 def selected():
@@ -68,7 +85,7 @@ def event_since(journal, name, prefix, after):
 def layout(color, font_role=None):
     result = {"elements": [
         {"type": "rect", "id": "background", "x": .2, "y": .1, "w": .3, "h": .2, "color": color},
-        {"type": "text", "id": "name", "x": .2, "y": .3, "w": .3, "h": .1, "text": "Player"},
+        {"type": "text", "id": "name", "x": .2, "y": .3, "w": .4, "h": .1, "text": "Player MW81", "fontSize": .063, "color": "13E2FAFF"},
         {"type": "gauge", "id": "progress", "x": .2, "y": .45, "w": .3, "h": .05, "value": .5}
     ]}
     if font_role is not None:
@@ -109,7 +126,12 @@ def run(home):
             return current if current and current["sequence"] != initial["sequence"] else None
         eventually(moved, "An overlay took input away from the game list")
         overlay_url = "/overlay/badge?instance=" + str(badge)
+        title_shape = eventually(lambda: font_pixels() or None, "The title glyphs were not drawn")
         journal.command("PATCH", overlay_url, {"layout": layout("59C73BFF", "body")}, "overlay.patch", "badge")
+        def body_changed():
+            body_shape = font_pixels()
+            return body_shape and len(title_shape ^ body_shape) > 20
+        eventually(body_changed, "Changing only fontRole did not redraw the title with the menu body font")
         journal.command("PATCH", overlay_url, {"layout": layout("E531A6FF")}, "overlay.patch", "badge")
         eventually(lambda: frame_contains((229,49,166)), "Overlay replacement was not drawn")
         journal.command("DELETE", overlay_url, None, "overlay.close", "badge")
