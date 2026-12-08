@@ -497,6 +497,7 @@ std::string HttpApi::getCaps()
 		writer.Key("PresentationOverlay"); writer.Int(1);
 		writer.Key("PresentationScene"); writer.Int(1);
 		writer.Key("PresentationMenuFonts"); writer.Bool(true);
+		writer.Key("PanelRichRows"); writer.Bool(true);
 		writer.Key("ThemeDataBindings"); writer.Int(1);
 		writer.Key("RefreshGamePresentation"); writer.Bool(true);
 		writer.Key("Events"); writer.Int(2);

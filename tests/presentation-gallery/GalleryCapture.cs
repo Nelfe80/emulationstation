@@ -2,6 +2,10 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Net.Sockets;
+using System.Net.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using RetroBat.Domain.Services;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -23,6 +27,7 @@ internal static class GalleryCapture
         var root = Directory.CreateDirectory(Path.Combine(evidence, "gallery")).FullName;
         var entries = new List<Entry>();
         var failures = new List<string>();
+        var widths = new List<object>();
         var catalog = GalleryFixtures.Create(rom).ToList();
         catalog.AddRange(Launches(rom));
         if (catalog.Select(s => (s.Family,s.Id)).Distinct().Count() != catalog.Count)
@@ -61,7 +66,38 @@ internal static class GalleryCapture
                     if (Math.Max(c.R, Math.Max(c.G,c.B)) > 100) ink++;
                 }
             if (ink < 30) throw new InvalidDataException("Black frame: " + relative);
+            // Retain the actual display even if an assertion fails, to permit inspection after CI.
             frame.Save(target, ImageFormat.Png);
+            if (id is "world-world" or "multiplayer-friends" or "challenges-mass-run-open")
+            {
+                var measured = side == "es-native" ? LeftPanelWidth(frame) : ForegroundClientWidth();
+                if (measured < Size.Width / 3 || measured >= Size.Width)
+                    throw new InvalidDataException($"Panel geometry not located on {family}/{id}/{side}: {measured}");
+                var (blueTabRows,redLogoSamples) = HeaderPixels(frame,measured);
+                widths.Add(new {family,id,side,measuredPixels=measured, screenWidth=Size.Width,blueTabRows,redLogoSamples,
+                    requestedWidthPercent=side=="es-native"?native.NativeCurrentPanel?.WidthPercent:null,
+                    method=side=="es-native"?"rendered left panel edge":"Win32 foreground client"});
+                File.WriteAllText(Path.Combine(root,"panel-geometry.json"), JsonSerializer.Serialize(widths));
+                if (id=="world-world" && side=="es-native" && (blueTabRows < 8 || redLogoSamples > 5))
+                    throw new InvalidDataException($"Carbon tab/opaque header missing: blue rows={blueTabRows}, red logo samples={redLogoSamples}");
+                if (side=="es-native")
+                {
+                    var view = JsonSerializer.SerializeToElement(native.NativeCurrentPanel!.View);
+                    File.WriteAllText(Path.Combine(root,id+"-es-model.json"),view.GetRawText());
+                    var visuals = VisualNodes(view).ToArray();
+                    bool Has(string name, string value) => visuals.Any(v => v.TryGetProperty(name, out var member) && member.ToString()==value);
+                    bool valid = id switch
+                    {
+                        "world-world" => Has("kind","ranked") && Has("icon","trophy") && visuals.Any(v =>
+                            v.TryGetProperty("verified",out var seal) && seal.ValueKind==JsonValueKind.True && v.TryGetProperty("trend",out _)),
+                        "multiplayer-friends" => visuals.Any(v => v.TryGetProperty("kind",out var k) && k.GetString()=="identity" &&
+                            v.TryGetProperty("value",out var value) && value.GetString()=="72 ms" &&
+                            v.TryGetProperty("signal",out var bars) && bars.GetInt32()==3),
+                        _ => Has("kind","metrics") && visuals.Any(v => v.TryGetProperty("fields",out var fields) && fields.ToString().Contains("01:42"))
+                    };
+                    if (!valid) throw new InvalidDataException("Missing rich visual data in " + id);
+                }
+            }
             entries.Add(new(family,id,label,side,renderer,relative,note));
             SaveManifest();
             Console.WriteLine("CAPTURE " + relative);
@@ -116,52 +152,53 @@ internal static class GalleryCapture
                     var side = isNative ? "es-native" : "apiexpose";
                     await Attempt(id + "/" + side, async () =>
                     {
-                        var bounds = (dialog,isNative) switch
-                        {
-                            (false,true) => Rectangle.FromLTRB(726,70,1250,196),
-                            (false,false) => Rectangle.FromLTRB(525,22,755,86),
-                            (true,true) => Rectangle.FromLTRB(156,447,1125,606),
-                            _ => Rectangle.FromLTRB(413,438,860,617)
-                        };
+                        var config = new ApiExposeOptions();
+                        config.EsController.Enabled = true;
+                        config.EsController.Backend = "keyboard";
+                        config.EsController.NativePresentation.Enabled = isNative;
+                        if (NativePresentationPolicy.Allows(config, "world-scoring") != isNative)
+                            throw new InvalidDataException("The requested native mode is not enabled for this pass.");
+                        var monitor = new Options(config);
+                        var runtime = new ApiExposeRuntimeOptionsService(monitor, new EsSettingsStore(), NullLogger<ApiExposeRuntimeOptionsService>.Instance);
+                        var nativeMessages = new NativePresentationMessages(new EsNativePresentationClient(),monitor,new Lifetime(),NullLogger<NativePresentationMessages>.Instance);
+                        using var services = new ServiceCollection().AddSingleton(runtime).AddSingleton(new EsNotifyDeduplicationService())
+                            .AddSingleton(nativeMessages).AddSingleton<ILogger<EmulationStationNotificationService>>(NullLogger<EmulationStationNotificationService>.Instance)
+                            .BuildServiceProvider();
+                        var notifications = ActivatorUtilities.CreateInstance<EmulationStationNotificationService>(services);
+                        var bounds = dialog ? Rectangle.FromLTRB(413,438,860,617) : Rectangle.FromLTRB(525,22,755,86);
                         using var before = Region(bounds);
                         var elapsed = Stopwatch.StartNew();
-                        EsPresentationEvent? instance=null;
-                        if (isNative)
-                        {
-                            if (!await messages.TryShowAsync(dialog,message,default)) throw new IOException("Native message declined");
-                            instance=await Event(dialog?"panel-opened":"overlay-opened",
-                                a=>a[0].StartsWith(dialog?"message.":"notify."),15);
-                        }
+                        var journal = await http.GetFromJsonAsync<JsonElement>("events");
+                        var cursor = journal.GetProperty("latest").GetUInt64();
+                        if (dialog) await notifications.MessageBoxAsync(message);
                         else
                         {
-                            using var response=await http.PostAsync(dialog?"messagebox":"notify",new StringContent(message,Encoding.UTF8,"text/plain"));
-                            response.EnsureSuccessStatusCode();
-                            if (!dialog)
-                            {
-                                // Wake the frontend SDL loop with a harmless cursor motion.
-                                GetCursorPos(out var pointer);
-                                SetCursorPos(pointer.X == 0 ? 1 : pointer.X-1,pointer.Y);
-                                SetCursorPos(pointer.X,pointer.Y);
-                                // The fixture has one game. This wakes game-list rendering without changing selection.
-                                await Input("down");
-                            }
+                            await notifications.NotifyAsync(message);
+                            GetCursorPos(out var pointer);
+                            SetCursorPos(pointer.X == 0 ? 1 : pointer.X-1,pointer.Y);
+                            SetCursorPos(pointer.X,pointer.Y);
+                            await Input("down");
                         }
                         int NewText()
                         {
                             using var frame=Region(bounds);
                             return TextPixels(before,frame);
                         }
-                        await Wait(()=>NewText()>=65, "Text never painted: "+id+"/"+side,28);
-                        await Save("messages",id,label,side,isNative?"EmulationStation":"ES · commande classique d’APIExpose");
+                        await Wait(()=>NewText()>=65, "Standard ES message did not appear: "+id+"/"+side,28);
+                        await Save("messages",id,label,side,dialog?"ES · messagebox":"ES · notify");
                         using var frame = new Bitmap(Path.Combine(root,"messages",id,side+".png"));
                         using var viewport=frame.Clone(bounds,PixelFormat.Format24bppRgb);
                         var pixels=TextPixels(before,viewport);
-                        if (pixels<65) throw new InvalidDataException($"Saved image has no visible message ({pixels} samples).");
-                        observations.Add(new {id,side,visibleTextSamples=pixels,waitMs=elapsed.ElapsedMilliseconds});
+                        var events = await http.GetFromJsonAsync<JsonElement>($"events?epoch={epoch}&after={cursor}");
+                        var opened = events.GetProperty("events").EnumerateArray().Any(r =>
+                            (r.GetProperty("event").GetString() is "panel-opened" or "overlay-opened") &&
+                            r.GetProperty("args").EnumerateArray().Any(a =>
+                                a.GetString()?.StartsWith("notify.") == true || a.GetString()?.StartsWith("message.") == true));
+                        if (pixels < 65 || opened || nativeMessages.OwnsInput)
+                            throw new InvalidDataException($"Unexpected ES route/appearance: {id}, samples={pixels}, customInstance={opened}.");
+                        observations.Add(new {id,side,route=dialog?"/messagebox":"/notify",visibleTextSamples=pixels,waitMs=elapsed.ElapsedMilliseconds});
                         File.WriteAllText(Path.Combine(root,"message-visibility.json"),JsonSerializer.Serialize(observations));
-                        if(dialog) await Input(isNative?"b":"a");
-                        if(instance is not null) await Event(dialog?"panel-closed":"overlay-closed",a=>a[0]==instance.Args[0],18);
-                        // Wait for the previous toast or dialog to leave the screen before the next one.
+                        if (dialog) await Input("a");
                         await Wait(()=>NewText()<20,"Message did not retire: "+id+"/"+side,35);
                         await Task.Delay(350);
                     });
@@ -319,6 +356,78 @@ internal static class GalleryCapture
                 new ContenuMultiplayer(["Salon"],0,true,"","", "",null,[],-1,"","",[],PleinEcran:true,Lancement:launch) { NativeRom=rom },false);
         }
     }
+
+    private static IEnumerable<JsonElement> VisualNodes(JsonElement node)
+    {
+        if (node.ValueKind==JsonValueKind.Object)
+        {
+            foreach(var property in node.EnumerateObject())
+            {
+                if (property.Name=="visual") yield return property.Value;
+                else foreach(var child in VisualNodes(property.Value)) yield return child;
+            }
+        }
+        else if (node.ValueKind==JsonValueKind.Array)
+            foreach(var item in node.EnumerateArray())
+                foreach(var child in VisualNodes(item)) yield return child;
+    }
+
+    private static (int blueTabRows, int redLogoSamples) HeaderPixels(Bitmap image,int width)
+    {
+        // The test game sits behind the pane and its NES logo is bright red. The blue Carbon
+        // palette draws only neutral title ink and the blue selector inside this header.
+        var red=0;
+        for (int y=0; y<80; y+=2)
+        for (int x=width/2; x<width-2; x+=2)
+        {
+            var c=image.GetPixel(x,y);
+            if (c.R-c.G>12 && c.R-c.B>12) red++;
+        }
+        var rows=0;
+        for(int y=32; y<150; y++)
+        {
+            var blue=0;
+            for(int x=0; x<width; x+=2)
+            {
+                var c=image.GetPixel(x,y);
+                if (c.B-c.R>70 && c.G-c.R>18) blue++;
+            }
+            // A full-width separator or a 1-2 px underline is not a filled active tab.
+            if (blue>=24 && blue<width*.4) rows++;
+        }
+        return (rows,red);
+    }
+
+    private static int LeftPanelWidth(Bitmap image)
+    {
+        // On the lower half of the stock Carbon view the opaque panel meets the blue ES backdrop.
+        // Use multiple scanlines so selected rows, labels, and separators cannot determine the result.
+        var widths = new List<int>();
+        for (int y = image.Height * 50 / 100; y < image.Height * 81 / 100; y += 14)
+        {
+            var paper = image.GetPixel(4,y);
+            int mismatch=0;
+            for (int x=image.Width/3; x<image.Width; x++)
+            {
+                var c=image.GetPixel(x,y);
+                var difference=Math.Abs(c.R-paper.R)+Math.Abs(c.G-paper.G)+Math.Abs(c.B-paper.B);
+                mismatch = difference>24 ? mismatch+1 : 0;
+                if (mismatch==12) { widths.Add(x-11); break; }
+            }
+        }
+        return widths.Count==0 ? 0 : widths.Order().ElementAt(widths.Count/2);
+    }
+
+    private static int ForegroundClientWidth()
+    {
+        var h=GetForegroundWindow();
+        if (h==IntPtr.Zero || !ProbeWindow.GetClientRect(h,out var rect)) return 0;
+        GetWindowThreadProcessId(h,out var owner);
+        return owner==Environment.ProcessId ? rect.Right-rect.Left : 0;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out int processId);
 
     private static Bitmap Region(Rectangle area)
     {

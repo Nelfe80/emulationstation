@@ -4,8 +4,9 @@ APIExpose fournit les textes traduits, les données, les identifiants de choix e
 
 | Besoin | Route et capacité requise dans `GET /caps` |
 | --- | --- |
+| Afficher une notification ordinaire ou un message à acquitter | Commandes ES existantes `/notify` et `/messagebox`. APIExpose envoie le texte au composant standard, dans les deux configurations. |
 | Demander un choix, ouvrir un volet avec listes et onglets | `POST /panel`, `NativePanels: 3`. Le contrat des panneaux précise les capacités requises pour l’ancrage, les arbres et les raccourcis. |
-| Montrer brièvement un badge, une notification ou une progression pendant la navigation | `POST /overlay`, `PresentationOverlay: 1`. La vue ou le menu garde la manette. |
+| Montrer un badge ou une progression avec une composition personnalisée pendant la navigation | `POST /overlay`, `PresentationOverlay: 1`. La vue ou le menu garde la manette. |
 | Présenter des joueurs avant une partie, synchroniser un lancement, afficher un résultat et proposer une revanche | `POST /scene`, `PresentationScene: 1`. La scène possède la manette et se rapporte au jeu actuellement sélectionné. |
 | Alimenter le texte ou la visibilité d’un élément dessiné par le thème | `POST /theme-data`, `ThemeDataBindings: 1`. L’auteur du thème choisit les éléments et les clés. |
 

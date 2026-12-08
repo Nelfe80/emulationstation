@@ -356,18 +356,24 @@ void GuiExternalPanel::layout()
 	setSize(screenW, screenH);
 	GuiComponent* content = &mMenu;
 	if (mBrowser)
-	{
 		content = mBrowser.get();
-		content->setSize(screenW * .76f, screenH * .82f);
-	}
 	else
 		mMenu.updateSize();
 	if (!mDock.empty())
 	{
-		content->setSize(screenW * mWidthPercent / 100.f, screenH);
+		float height = screenH;
+		if (mBrowser)
+		{
+			const auto help = getHelpStyle();
+			// Leave the frontend's bottom help strip visible on either side of the Extended menu.
+			if (help.position.y() > screenH * .7f && help.position.y() <= screenH)
+				height = help.position.y() - (help.font ? help.font->getHeight() * help.origin.y() : 0.f) - .018f * screenH;
+		}
+		content->setSize(screenW * mWidthPercent / 100.f, height);
 		content->setPosition(mDock == "left" ? 0 : screenW - content->getSize().x(), 0);
 		return;
 	}
+	if (mBrowser && !mFullscreen) content->setSize(screenW * .76f, screenH * .82f);
 	if (mFullscreen) content->setSize(screenW, screenH);
 	content->setPosition((screenW - content->getSize().x()) / 2.f, (screenH - content->getSize().y()) / 2.f);
 }
@@ -605,7 +611,6 @@ std::vector<HelpPrompt> GuiExternalPanel::getHelpPrompts()
 	std::vector<HelpPrompt> prompts;
 	if (mBrowser)
 	{
-		prompts.emplace_back("up/down/left/right", _("choose"));
 		auto bindings = ExternalPanelInputMap::applicable(mActions, mBrowser->focusPath());
 		std::map<std::string, std::string> labels;
 		for (const auto& b : bindings)
@@ -618,6 +623,19 @@ std::vector<HelpPrompt> GuiExternalPanel::getHelpPrompts()
 			if (b.button == "r3") label += "R3 ";
 			if (b.gesture == "hold") label += _("HOLD") + " ";
 			label += b.label;
+		}
+		for (const auto& axis : {std::make_pair("up", "down"), std::make_pair("left", "right")})
+		{
+			auto first = labels.find(axis.first), second = labels.find(axis.second);
+			std::string pair = std::string(axis.first) + "/" + axis.second;
+			if (first == labels.end() && second == labels.end())
+				prompts.emplace_back(pair, _("choose"));
+			else if (first != labels.end() && second != labels.end() && first->second == second->second)
+			{
+				prompts.emplace_back(pair, first->second);
+				labels.erase(first);
+				labels.erase(second);
+			}
 		}
 		if (!labels.count(BUTTON_OK)) prompts.emplace_back(BUTTON_OK, _("select"));
 		for (const auto& label : labels) prompts.emplace_back(label.first, label.second);

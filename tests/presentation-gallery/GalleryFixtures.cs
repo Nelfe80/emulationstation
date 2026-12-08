@@ -88,10 +88,10 @@ internal static class GalleryFixtures
     }
 
     private static JoueurMultiplayer[] Seats() =>
-        [new("Ada","FR","E34B49",true,true,true,MultiplayerPanelService.Barres(24),"Prête","HÔTE", Place:1),
-         new("Sam","CH","4285EB",false,false,true,MultiplayerPanelService.Barres(72),"Prêt", Place:2),
-         new("Kim","BE","9A72EF",false,false,true,MultiplayerPanelService.Barres(118),"En attente", Place:3),
-         new("Lou","CA","E6AA4A",false,false,true,MultiplayerPanelService.Barres(174),"Prête", Place:4)];
+        [new("Ada","FR","E34B49",true,true,true,MultiplayerPanelService.Barres(24),"Prête","HÔTE", Place:1) { RttMs=24 },
+         new("Sam","CH","4285EB",false,false,true,MultiplayerPanelService.Barres(72),"Prêt", Place:2) { RttMs=72 },
+         new("Kim","BE","9A72EF",false,false,true,MultiplayerPanelService.Barres(118),"En attente", Place:3) { RttMs=118 },
+         new("Lou","CA","E6AA4A",false,false,true,MultiplayerPanelService.Barres(174),"Prête", Place:4) { RttMs=174 }];
 
     private static ContenuMultiplayer Room(string rom, IReadOnlyList<string> tabs, string family) =>
         new ContenuMultiplayer(tabs, 0, true, "CO-OP", "Session entre amis", "4/4", null, Seats(), 1,

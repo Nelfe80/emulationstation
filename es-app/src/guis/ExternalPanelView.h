@@ -11,10 +11,19 @@
 #include <utility>
 #include <vector>
 
+struct ExternalPanelVisual
+{
+	std::string kind, prefix, value, caption, section, icon, accent, monogram;
+	std::vector<std::pair<std::string, std::string>> fields;
+	int signal = -1, trend = 0;
+	bool verified = false, pending = false, indicator = false;
+};
+
 struct ExternalPanelNode
 {
 	std::string id, type, label, image, description, paging;
 	std::vector<std::string> cells;
+	ExternalPanelVisual visual;
 	std::vector<ExternalPanelNode> children;
 	int columns = 3;
 	bool enabled = true;
@@ -90,17 +99,64 @@ inline bool fields(const rapidjson::Value& object, const std::set<std::string>& 
 	return true;
 }
 
+// Optional, presentation-only metadata. Controls, actions and focus still belong to the row.
+inline bool parseVisual(const rapidjson::Value& obj, const std::string& type, ExternalPanelVisual& v)
+{
+	static const std::set<std::string> common{"kind","prefix","value","caption","section","icon","accent","monogram",
+											  "signal","trend","verified","pending","indicator","fields"};
+	if (!fields(obj, common) || !stringField(obj,"kind",v.kind,12,true))
+		return false;
+	if (v.kind == "picker" ? type != "list" :
+		(v.kind == "ranked" || v.kind == "banner" || v.kind == "metrics") ? type != "row" :
+		((v.kind != "identity" && v.kind != "anchor") || (type != "card" && type != "row"))) return false;
+	if (!stringField(obj,"prefix",v.prefix,160) || !stringField(obj,"value",v.value,512) ||
+		!stringField(obj,"caption",v.caption,512) || !stringField(obj,"section",v.section,160) ||
+		!stringField(obj,"icon",v.icon,16) || !stringField(obj,"accent",v.accent,6) ||
+		!stringField(obj,"monogram",v.monogram,32)) return false;
+	if (!v.accent.empty() && (v.accent.size() != 6 || v.accent.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)) return false;
+	if (!v.icon.empty() && v.icon != "trophy") return false;
+	auto number = [&](const char* key, int& result, int lo, int hi) {
+		if (!obj.HasMember(key)) return true;
+		if (!obj[key].IsInt()) return false;
+		result = obj[key].GetInt();
+		return result >= lo && result <= hi;
+	};
+	auto flag = [&](const char* key, bool& result) {
+		if (!obj.HasMember(key)) return true;
+		if (!obj[key].IsBool()) return false;
+		result = obj[key].GetBool();
+		return true;
+	};
+	if (!number("signal",v.signal,0,4) || !number("trend",v.trend,-1,1) ||
+		!flag("verified",v.verified) || !flag("pending",v.pending) || !flag("indicator",v.indicator)) return false;
+	if (obj.HasMember("fields"))
+	{
+		const auto& pairs = obj["fields"];
+		if (!pairs.IsArray() || pairs.Size() > 8) return false;
+		for (const auto& pair : pairs.GetArray())
+		{
+			std::string key, value;
+			if (!pair.IsArray() || pair.Size() != 2 ||
+				!stringValue(pair[0],key,512) || !stringValue(pair[1],value,512)) return false;
+			v.fields.emplace_back(std::move(key),std::move(value));
+		}
+	}
+	return v.kind != "metrics" || v.fields.size() == 2;
+}
+
 inline bool parseNode(const rapidjson::Value& source, const std::string& parent, int depth, std::set<std::string>& ids,
 					  ExternalPanelNode& node)
 {
 	static const std::set<std::string> names{"id",		"type",		"label",  "image",		 "cells", "columns",
-											 "enabled", "children", "pinned", "description", "paging"};
+											 "enabled", "children", "pinned", "description", "paging", "visual"};
 	if (depth > 12 || ids.size() >= 512 || !fields(source, names) || !stringField(source, "id", node.id, 80, true) ||
 		!idValid(node.id) || !ids.insert(node.id).second || !stringField(source, "type", node.type, 16, true) ||
 		!acceptsChild(parent, node.type) || !stringField(source, "label", node.label, 512) ||
 		!stringField(source, "image", node.image, 2048) || !stringField(source, "description", node.description, 2048))
 		return false;
 
+	if (source.HasMember("visual") && !parseVisual(source["visual"], node.type, node.visual))
+		return false;
 	if (source.HasMember("paging") && (node.type != "list" || !stringField(source, "paging", node.paging, 8, true) ||
 									   (node.paging != "rows" && node.paging != "groups")))
 		return false;

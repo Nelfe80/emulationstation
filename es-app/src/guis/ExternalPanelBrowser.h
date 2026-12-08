@@ -1,13 +1,13 @@
 #pragma once
 
 #include "GuiComponent.h"
+#include "resources/Font.h"
 #include "guis/ExternalPanelNavigation.h"
 #include <functional>
 #include <map>
 #include <memory>
 #include <vector>
 
-class Font;
 
 class ExternalPanelBrowser : public GuiComponent, private ExternalPanelNavigation
 {
@@ -32,8 +32,12 @@ class ExternalPanelBrowser : public GuiComponent, private ExternalPanelNavigatio
 
 	void rebuild();
 	void addText(const std::string& value, float x, float y, float w, float h, const std::shared_ptr<Font>& font,
-				 unsigned int color, bool wrap = false);
+				 unsigned int color, bool wrap = false, Alignment align = ALIGN_LEFT);
 	void addImage(const std::string& path, float x, float y, float w, float h);
+	std::shared_ptr<Font> panelFont(const std::shared_ptr<Font>& base, float minimumFraction) const;
+	void drawTabs(const ExternalPanelNode& tabs, float y, float height);
+	bool drawStructuredTable(float x, float y, float w, float h, float line);
+	bool drawStructuredCards(float x, float y, float w, float h, float line);
 	void drawTable(float x, float y, float w, float h, float line);
 	void drawCards(float x, float y, float w, float h, float line);
 

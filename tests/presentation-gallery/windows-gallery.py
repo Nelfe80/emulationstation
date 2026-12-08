@@ -77,9 +77,32 @@ def edit_settings(entries):
     dom.write(path, encoding="utf-8", xml_declaration=True)
 
 
+def paired_windows_build():
+    sha = os.environ["GITHUB_SHA"]
+    repo = os.environ["GITHUB_REPOSITORY"]
+    path = ".github/workflows/native-frontend-integration-windows.yml"
+    deadline = time.monotonic() + 35 * 60
+    last = None
+    while time.monotonic() < deadline:
+        raw = subprocess.check_output(["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=30"], text=True)
+        runs = [r for r in json.loads(raw)["workflow_runs"] if r["path"] == path and r["head_sha"] == sha]
+        run = max(runs, key=lambda r: r["id"], default=None)
+        if run:
+            if run["status"] != last:
+                print("Windows build", run["html_url"], run["status"], flush=True)
+                last = run["status"]
+            if last == "completed":
+                if run["conclusion"] != "success":
+                    raise RuntimeError(f"Build {run['html_url']}: {run['conclusion']}")
+                return str(run["id"])
+        time.sleep(15)
+    raise TimeoutError(f"No successful Windows build at {sha}")
+
+
 def prepare_station(pair, runner):
+    es_run = paired_windows_build()
     artifacts = BENCH / "frontend-build"
-    pair.get_build("Nelfe80/emulationstation", os.environ["ES_RUN"], "EmulationStation-native-frontend-integration-Windows-x64", artifacts)
+    pair.get_build("Nelfe80/emulationstation", es_run, "EmulationStation-native-frontend-integration-Windows-x64", artifacts)
     exe = next(artifacts.rglob("emulationstation.exe"))
     digest = pair.fingerprint(exe)
     assert next(artifacts.rglob("SHA256SUMS.txt")).read_text(encoding="utf-8-sig").split()[0].lower() == digest.lower()
@@ -90,8 +113,11 @@ def prepare_station(pair, runner):
         shutil.copy2(next(launcher.rglob(file)), STATION / file)
     launch_digest = pair.fingerprint(STATION / "emulatorLauncher.exe")
     assert launch_digest.lower() == (STATION / "emulatorLauncher.session-v1.sha256").read_text(encoding="utf-8-sig").strip().lower()
-    record("builds.json", {"esRun": os.environ["ES_RUN"], "esSha256": digest, "launcherRun": os.environ["LAUNCHER_RUN"],
-                           "launcherSha256": launch_digest, "api": "c76237466c658f2d42024a138802a0d529cf38a3"})
+    actual_api = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if actual_api != os.environ["API_REVISION"]:
+        raise ValueError(f"API revision mismatch: {actual_api}")
+    record("builds.json", {"esRun": es_run, "esSha256": digest, "launcherRun": os.environ["LAUNCHER_RUN"],
+                           "launcherSha256": launch_digest, "api": actual_api, "esBuildCommit": os.environ["GITHUB_SHA"]})
     rom = pair.prepare(ROOT, 55481)
     keys = ET.Element("inputList")
     keyboard = ET.SubElement(keys,"inputConfig", type="keyboard", deviceName="Keyboard", deviceGUID="-1")
@@ -227,7 +253,8 @@ def main():
     pair, runner = load_runner()
     rom = prepare_station(pair, runner)
     errors = []
-    for stage in (panels, game_overlays, game_bezels):
+    stages = (panels,) if os.environ.get("GALLERY_MESSAGES_ONLY") == "1" else (panels, game_overlays, game_bezels)
+    for stage in stages:
         try:
             stage(pair, rom)
         except Exception:

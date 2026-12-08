@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/presentation-gallery-1280.yml
       - tests/presentation-gallery/**
+      - es-app/**
+      - es-core/**
   workflow_dispatch:
     inputs:
       focus_only:
@@ -17,16 +19,18 @@ permissions:
   contents: read
   actions: read
 
+env:
+  API_REVISION: 36d1cfc1528b55e2ec4ccfbc8c6694105b30853c
+
 jobs:
   gallery:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
       GALLERY_1280: '1'
       GALLERY_MESSAGES_ONLY: ${{ (inputs.focus_only || contains(github.event.head_commit.message, '[gallery-focus]')) && '1' || '0' }}
       VIEW_THEME: carbon
-      ES_RUN: '48021736990'
       LAUNCHER_RUN: '48005364988'
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Nelfe80/RetroBat-APIExpose
-          ref: c76237466c658f2d42024a138802a0d529cf38a3
+          ref: ${{ env.API_REVISION }}
           path: api-source
           persist-credentials: false
       - uses: actions/checkout@v4
