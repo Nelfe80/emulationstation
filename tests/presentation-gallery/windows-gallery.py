@@ -1,4 +1,5 @@
 """Capture both render paths on one 1280x1024 Windows desktop with stock Carbon."""
+from contextlib import contextmanager
 import ctypes
 import json
 import os
@@ -147,22 +148,26 @@ def playing():
         return False
 
 
-def game_overlays(pair, rom):
+def prepare_game():
     retroarch = ROOT / "emulators/retroarch"
     driver = next(path for path in (BENCH / "mesa").rglob("opengl32.dll") if path.parent.name == "x64")
     for dll in driver.parent.glob("*.dll"):
         shutil.copy2(dll, retroarch)
     edit_settings({"global.retroarch.video_driver": ("string", "gl"), "global.retroarch.video_fullscreen": ("string", "true"),
                    "global.retroarch.video_windowed_fullscreen": ("string", "true"), "global.netplay": ("string", "0")})
+
+@contextmanager
+def running_cartridge(pair, rom, bezel=False):
     cmd = [str(STATION / "emulatorLauncher.exe"), "-system", "nes", "-emulator", "libretro",
            "-core", "nestopia", "-rom", str(rom)]
+    if bezel:
+        cmd.extend(["-bezel", "nelfeplay-multiplayer"])
     proc = subprocess.Popen(cmd, cwd=STATION, env={**os.environ, "GALLIUM_DRIVER": "llvmpipe"})
     try:
         pair.wait_for(playing, "RetroArch running the gallery cartridge", [("emulatorLauncher", proc)], seconds=90)
-        record("game.json", {"playing": True, "core": "nestopia", "display": SIZE, "cartridge": rom.name,
-                             "decoration": "standard 5:4; attributed player side rails require a wider display"})
-        probe("game-overlays", ["--gallery-overlays", RESULT, rom], timeout=210)
-        assert playing(), "RetroArch stopped while capturing game overlays"
+        yield proc
+        if not playing():
+            raise RuntimeError("RetroArch stopped while capturing")
     finally:
         for _ in range(16):
             if proc.poll() is not None:
@@ -171,7 +176,49 @@ def game_overlays(pair, rom):
             time.sleep(.25)
         if proc.poll() is None:
             subprocess.run(["taskkill", "/pid", str(proc.pid), "/T", "/F"], capture_output=True)
+
+
+def game_overlays(pair, rom):
+    prepare_game()
+    try:
+        with running_cartridge(pair, rom):
+            record("game.json", {"playing": True, "core": "nestopia", "display": SIZE, "cartridge": rom.name})
+            probe("game-overlays", ["--gallery-overlays", RESULT, rom], timeout=210)
+    finally:
         pair.evidence(ROOT, RESULT, "game")
+
+
+def game_bezels(pair, rom):
+    from run import launcher_config
+    prepare_game()
+    ra = ROOT / "emulators/retroarch"
+    expected = ROOT / "decorations/nelfeplay-multiplayer/games/nes" / (rom.stem + ".png")
+    for kind, folder in [("combat", "versus-ingame-5x4"), ("coop", "multiplayer-ingame-5x4")]:
+        # The pinned fixture produces a bezelled vertical-game asset at this display size.
+        # Present that real asset to the launcher; do not alter its selection/aspect logic.
+        probe("prepare-bezel-" + kind, ["--carbon-bezel", rom, kind], timeout=40)
+        original = pair.fingerprint(expected)
+        target = RESULT / "gallery/game-overlays" / folder
+        target.mkdir(parents=True, exist_ok=True)
+        with running_cartridge(pair, rom, bezel=True) as proc:
+            cfg = launcher_config(ra / "retroarch.cfg")
+            overlay_value = cfg.get("input_overlay", "")
+            overlay_path = ra / overlay_value
+            definition = launcher_config(overlay_path) if overlay_value and overlay_path.is_file() else {}
+            image_name = definition.get("overlay0_overlay", "")
+            image = overlay_path.parent / image_name
+            effective = pair.fingerprint(image) if image_name and image.is_file() else None
+            probe("background-" + kind, ["--game-background", target / "shared.png"], timeout=50)
+            record(str(target.relative_to(RESULT) / "launcher.json"), {
+                "renderer": "RetroArch", "style": kind, "launcherPid": proc.pid, "core": "nestopia", "rom": rom.name,
+                "activeGame": playing(), "display": SIZE, "requestedBezel": "nelfeplay-multiplayer",
+                "candidateAsset": "vertical 3:4 test layout", "candidateSha256": original,
+                "input_overlay_enable": cfg.get("input_overlay_enable"), "input_overlay": overlay_value,
+                "overlay0_overlay": image_name, "loadedFileSha256": effective,
+                "requestedBezelActive": cfg.get("input_overlay_enable", "").lower()=="true" and effective==original,
+                "video_fullscreen": cfg.get("video_fullscreen"), "video_driver": cfg.get("video_driver"),
+                "aspect_ratio_index": cfg.get("aspect_ratio_index"),
+                "viewport": {k: cfg.get("custom_viewport_"+k) for k in ("x","y","width","height")}})
 
 
 def main():
@@ -180,7 +227,7 @@ def main():
     pair, runner = load_runner()
     rom = prepare_station(pair, runner)
     errors = []
-    for stage in (panels, game_overlays):
+    for stage in (panels, game_overlays, game_bezels):
         try:
             stage(pair, rom)
         except Exception:

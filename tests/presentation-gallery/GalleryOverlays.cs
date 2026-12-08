@@ -16,9 +16,23 @@ using RetroBat.Api.Replay.Models;
 using RetroBat.Api.Replay.Overlay;
 using RetroBat.Api.Replay.Playback;
 using RetroBat.Api.Replay.Social;
+using RetroBat.Domain.Models;
 
 internal static class GalleryOverlays
 {
+    internal static void Background(string png)
+    {
+        var screen = Screen.PrimaryScreen ?? throw new IOException("Missing Windows display");
+        using var ra = Process.GetProcessesByName("retroarch").FirstOrDefault() ?? throw new IOException("RetroArch is not running");
+        ra.Refresh();
+        if (ra.MainWindowHandle == IntPtr.Zero || !ProbeWindow.GetClientRect(ra.MainWindowHandle, out var client) ||
+            new Size(client.Right-client.Left, client.Bottom-client.Top) != new Size(1280,1024))
+            throw new IOException("RetroArch does not have a 1280x1024 client window");
+        using var capture = Desktop(screen);
+        Directory.CreateDirectory(Path.GetDirectoryName(png)!);
+        capture.Save(png, ImageFormat.Png);
+    }
+
     internal static void Run(string evidence, string rom)
     {
         Exception? error = null;
@@ -133,6 +147,18 @@ internal static class GalleryOverlays
                 take(form,"");
             });
         }
+        Case("toast","Notification Windows du module",take =>
+        {
+            var notice = new ToastNotification { Type="info", Title="NelfePlay", Message="Le salon est prêt.", DurationMs=10000 };
+            using var form=ProductionForm(typeof(ToastOverlayService),"ToastForm",notice,0.95,NullLogger<ToastOverlayService>.Instance);
+            var place=typeof(ToastOverlayService).GetMethod("ComputeToastLocation",BindingFlags.Static|BindingFlags.NonPublic)!
+                .Invoke(null,new object[]{screen.WorkingArea,form.Size,notice.Position,0});
+            form.GetType().GetMethod("SetTargetLocation")!.Invoke(form,new[]{place});
+            form.Show();
+            form.GetType().GetMethod("ForceVisibleOnTop")!.Invoke(form,null);
+            form.GetType().GetMethod("Play")!.Invoke(form,new object[]{notice.Animation});
+            take(form,"");
+        });
         Case("challenge-hud","Objectif de score en partie",take =>
         {
             using var model = new ChallengeHudService(new SimpleEventBus(), NullLogger<ChallengeHudService>.Instance);

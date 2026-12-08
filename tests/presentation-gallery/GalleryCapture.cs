@@ -192,6 +192,8 @@ internal static class GalleryCapture
             response.EnsureSuccessStatusCode();
             var launched = await Event("game-launching",a => a.Length>=2 && a[1]=="nes" && EsReturnedGame.SamePath(a[0],rom),30);
             await Wait(() => Process.GetProcessesByName("retroarch").Any(p => { p.Dispose(); return true; }),"Missing RA",35);
+            byte[]? cartridge = null;
+            await Attempt("adventure-capture-source", async () => { cartridge = await CaptureCartridge(); });
             using var stopped = new CancellationTokenSource();
             var quit = Task.Run(async () =>
             {
@@ -205,16 +207,32 @@ internal static class GalleryCapture
             });
             try { await Event("frontend-restored",a => a.Length==3 && a[0]==launched.Sequence.ToString(),45); }
             finally { stopped.Cancel(); await quit; }
+            if (cartridge is not null) await Attempt("adventure-capture", async () =>
+            {
+                var adventure = catalog.First(c => c.Id == "adventure-my-adventures");
+                var saved = ((ContenuMultiplayer)adventure.Model) with
+                    { CleDeLaCapture="nes-pair-1280", CaptureDeLAventure=cartridge };
+                var sample = new GalleryCase("adventure-capture","adventure","Mes aventures · capture du jeu de validation",saved,false);
+                entries.Add(new(sample.Family,sample.Id,sample.Label,"es-native","APIExpose WinForms",null,
+                    "La présence d’une capture de sauvegarde demande la fenêtre Windows."));
+                await CaptureClassic(sample);
+            });
             var result = new EcranDeFin("salon-galerie","coop","Résultats","Pair NES","02:42",null,
                 [new(1,"Alex","",null,"A","1420","+12",true,1,"MVP",[]), new(2,"Sam","",null,"B","1400","+8",false,2,"",[])],
                 null,"Partie terminée","Coopération",new("Résumé","Victoire","","Maintenir","Revanche","Quitter"),"a","b")
                 { EsReturn = new(epoch,launched.Sequence,"nes",rom), NativeAction = _ => { } };
-            foreach (bool confirm in new[] { false,true })
+            var ranked = result with { Cle="duel-galerie", Type="combat", Badge="Versus classé",
+                Joueurs=[new(1,"Alex","",null,"A","1720","+24",true,1,"MVP",[new("","Manches gagnées",3,1,true)]),
+                         new(2,"Sam","",null,"B","1420","−24",false,2,"",[new("","Manches gagnées",1,.33,false)])],
+                Jauge=new JaugeDeFin("Dégâts",[new(1,.71),new(2,.29)]), Note="Match classé terminé" };
+            foreach (var (id,label,shown) in new[] {
+                ("resultats","Résultats · coopération",result),
+                ("confirmation-revanche","Confirmation de revanche",result with { ConfirmRematch=true }),
+                ("resultats-versus-classe","Résultats · versus classé et partage des dégâts",ranked) })
             {
-                var sample = new GalleryCase(confirm ? "confirmation-revanche" : "resultats","scenes",
-                    confirm ? "Confirmation de revanche" : "Résultats",
+                var sample = new GalleryCase(id,"scenes",label,
                     ((ContenuMultiplayer)catalog.First(c => c.Model is ContenuMultiplayer).Model) with
-                    { PleinEcran=true,Lancement=null, Fin=result with { ConfirmRematch=confirm } });
+                    { PleinEcran=true,Lancement=null, Fin=shown });
                 Show(native,sample.Model);
                 try
                 {
@@ -244,6 +262,43 @@ internal static class GalleryCapture
                 new ContenuMultiplayer(["Salon"],0,true,"","", "",null,[],-1,"","",[],PleinEcran:true,Lancement:launch) { NativeRom=rom },false);
         }
     }
+
+    private static async Task<byte[]> CaptureCartridge()
+    {
+        var limit = Stopwatch.StartNew();
+        while (limit.Elapsed.TotalSeconds < 16)
+        {
+            using var udp = new UdpClient();
+            var command = Encoding.ASCII.GetBytes("GET_STATUS\n");
+            await udp.SendAsync(command,command.Length,"127.0.0.1",55481);
+            using var timeout = new CancellationTokenSource(500);
+            try
+            {
+                var reply = await udp.ReceiveAsync(timeout.Token);
+                if (Encoding.UTF8.GetString(reply.Buffer).Contains("PLAYING",StringComparison.OrdinalIgnoreCase))
+                {
+                    using var game = Process.GetProcessesByName("retroarch").FirstOrDefault();
+                    var h = game?.MainWindowHandle ?? IntPtr.Zero;
+                    var origin = new Point();
+                    if (h != IntPtr.Zero && GetForegroundWindow() == h && ProbeWindow.ClientToScreen(h,ref origin)
+                        && ProbeWindow.GetClientRect(h,out var r) && r.Right > 32 && r.Bottom > 32 &&
+                        origin.X >= 0 && origin.Y >= 0 && origin.X + r.Right <= Size.Width && origin.Y + r.Bottom <= Size.Height)
+                    {
+                        using var bitmap = new Bitmap(r.Right,r.Bottom);
+                        using (var g=Graphics.FromImage(bitmap)) g.CopyFromScreen(origin,Point.Empty,bitmap.Size);
+                        using var bytes = new MemoryStream();
+                        bitmap.Save(bytes,ImageFormat.Png);
+                        return bytes.ToArray();
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException) { }
+            await Task.Delay(200);
+        }
+        throw new IOException("RetroArch game client unavailable while the fixture was running.");
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 
     private static async Task Wait(Func<bool> ready,string error,int seconds=15)
     {

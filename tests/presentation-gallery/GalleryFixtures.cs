@@ -1,5 +1,6 @@
 using RetroBat.Api.Leaderboard;
 using RetroBat.Api.Multiplayer;
+using RetroBat.Api.MassRun;
 using RetroBat.Api.Speedrun;
 using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
 using View = RetroBat.Api.Leaderboard.LeaderboardPanelModel.Vue;
@@ -12,7 +13,7 @@ internal static class GalleryFixtures
     private static readonly string[] Handles = ["Ada", "Sam", "Kim", "Lou", "Jo", "Tao"];
 
     internal static IEnumerable<GalleryCase> Create(string rom) =>
-        Ranking(rom).Concat(Multiplayer(rom)).Concat(Adventure(rom)).Concat(Challenges(rom));
+        Ranking(rom).Concat(Multiplayer(rom)).Concat(Adventure(rom)).Concat(Challenges(rom)).Concat(Specialized(rom));
 
     private static IEnumerable<GalleryCase> Ranking(string rom)
     {
@@ -182,4 +183,83 @@ internal static class GalleryFixtures
         yield return new("challenges-empty","challenges","Speedruns · aucune épreuve",trial with { Onglets=["SPEEDRUNS"],
             OngletCourant=0, LigneCourante=-1, Lignes=[],Fiche=[],Colonnes=[],Action=null,Message="Aucune épreuve ouverte pour ce jeu" });
     }
+
+    private static IEnumerable<GalleryCase> Specialized(string rom)
+    {
+        ContenuMultiplayer Screen(EcranDeLancement? launch = null, EcranDeFin? result = null) =>
+            new ContenuMultiplayer(["Session"],0,false,"","","",null,[],-1,"","",[],PleinEcran:true,Lancement:launch,Fin:result) { NativeRom=rom };
+
+        var stats = Seats().Take(2).Select((p,i)=>p with { Gagnant=i==0, Issue=i==0?"Victoire":"Défaite",
+            Stats=[new("Coups",i==0?"18":"12"),new("Dégâts",i==0?"288":"90")], Cote=i==0?"ELO 1416":"ELO 1384",
+            Evolution=i==0?"+16":"-16" }).ToArray();
+        yield return new("multiplayer-damage","multiplayer","Partage des dégâts · volet de bilan historique",
+            Room(rom,["VICTOIRE"],"multiplayer") with { Lignes=stats,LigneCourante=-1,Compte="",Disposition=DispositionDesJoueurs.Colonnes,
+                PartageDesDegats=new(288/378d,"E34B49","4285EB","DÉGÂTS INFLIGÉS"), Info="Durée 01:01", NousAvonsLaMain=false,
+                Aides=[new("a","Revanche"),new("b","Fermer")] },false);
+
+        static string Fallback(string key,string value) => value;
+        var beginning = new DepartDuScore("galerie-score","Ketsui",null,"1CC",false,"Ada","FR",1104200,16,212,
+            new(3,"Sam","CH",1310900,false),"scoring_certifiable");
+        yield return new("world-launch","world-scoring","Préparation du score certifié 1CC",
+            Screen(launch:WorldScoringEcrans.ComposerLeDepart(beginning,Fallback,false,null)),false);
+        var score = new BilanDuScore("galerie-score","Ketsui",null,"1CC","Ada",1286500,1104200,4,212,3,24400,
+            2950000,1,754000,null,0,"published",4,"scoring_certifiable","Statistiques",[new("Bombes","2"),new("Vies perdues","1")]);
+        foreach(var (id,verdict) in new[]{("published","published"),("held","held")})
+            yield return new("world-result-"+id,"world-scoring","Bilan World Scoring · "+(id=="published"?"score classé":"score retenu"),
+                Screen(result:WorldScoringEcrans.ComposerLeBilan(score with { Verdict=verdict,RangCertifie=id=="published"?4:null },Fallback)),false);
+
+        var svc = new DefisPanelService(null!,null!,null!,null!,null!);
+        foreach(var (id,kind) in new[]{("speedrun","speedrun_level"),("challenge","challenge_rule"),("training","training")})
+        {
+            var rule = Reglement.Lire(ExampleRule.Replace("$$KIND$$",kind,StringComparison.Ordinal));
+            var launch = svc.ComposerLaPreparation(rule,"Metal Slug 3",null,false,"fr");
+            yield return new("challenges-prep-"+id,"challenges","Préparation · "+id,Screen(launch:launch),false);
+            if(id=="training") continue;
+            var finish = new BilanDEpreuve(rule,"Metal Slug 3","Ada",null,IssueDuBilan.Classe,2510,4,2,2,2385,3,
+                Classement:[new(1,"Sam",2385),new(2,"Ada",2510),new(3,"Kim",2790)],Ouverture:638000000000000000);
+            yield return new("challenges-result-"+id,"challenges","Bilan · "+id,Screen(result:svc.ComposerLeBilan(finish,"fr")),false);
+            if(id=="speedrun")
+                yield return new("challenges-result-verification","challenges","Bilan · en vérification",
+                    Screen(result:svc.ComposerLeBilan(finish with { Issue=IssueDuBilan.EnVerification,Rang=null,Classement=[] },"fr")),false);
+        }
+        var now=DateTime.UtcNow;
+        var race = new MassRunService.SalleOuverte(17,"nes/super-mario-bros","1-1","debut",now.AddMinutes(3),180,12,3,now.AddMinutes(2));
+        foreach(var waiting in new[]{false,true})
+            yield return new("mass-run-prep-"+(waiting?"waiting":"connecting"),"challenges",
+                waiting?"Mass Run · salle d’attente":"Mass Run · préparation", Screen(launch:svc.ComposerLeDepartMassRun(
+                    race,"Super Mario Bros.",null,waiting,12,now)),false);
+        var places = new MassRunCanal.LigneDeClassement[]{new(1,false,false,2390,0x4285EB,"Sam"),new(2,true,false,2460,0xE34B49,"Ada"),
+            new(3,false,false,2511,0x9A72EF,"Kim")};
+        var outcome=new BilanDeCourse(race,"Super Mario Bros.","Ada",null,IssueDeCourse.Arrive,2460,2,12,3,places,true);
+        yield return new("mass-run-result-finished","challenges","Mass Run · arrivée",
+            Screen(result:svc.ComposerLeBilanDeCourse(outcome)),false);
+        yield return new("mass-run-result-out","challenges","Mass Survival · élimination",Screen(result:svc.ComposerLeBilanDeCourse(
+            outcome with { Salle=race with { Mort="elimination" },Issue=IssueDeCourse.Elimine, Rang=9 })),false);
+    }
+
+    private const string ExampleRule = """
+
+        {
+          "schema": "nelfe.challenge.v2", "challenge_id": "metal-slug-3.galerie-m1", "version": 1, "ruleset": "ch-ms3-galerie-m1-v1",
+          "order": 1, "kind": "$$KIND$$",
+          "group": { "fr": "Mission 1", "en": "Mission 1" },
+          "title": { "fr": "Mission 1", "en": "Mission 1" },
+          "summary": { "fr": "Atteindre la fin de la mission", "en": "Finish the mission" },
+          "game": { "system_id": "arcade", "rom_group": "metal-slug-3" },
+          "mem_sha256": "0fb6762a946cb3844633b5e57ba15c0c08a1a37f34ad8d57bbdc2e744a514084",
+          "start_policy": "canonical_state",
+          "state": { "file": "arcade/metal-slug-3/galerie-m1.state", "name": "galerie-m1-fbneo", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "start": [ { "value": { "address": "0x10FDB6", "equals": "0x01" } },
+                     { "value": { "address": "0x10040C", "equals": "0x01" } } ],
+          "timing": { "official": "independent", "independent": {
+            "start": { "event": { "action": "MOUNT_STATE", "address": "0x1002C1", "leaves": "0x00" },
+                       "when": [ { "value": { "address": "0x10040C", "equals": "0x01" } } ] },
+            "finish": { "event": { "action": "PROGRESSION_STAGE", "address": "0x10040C", "leaves": "0x01", "value": "0x02" } } } },
+          "void": [],
+          "ranking": { "direction": "lower_better", "metric": "frames" },
+          "cores": [ "fbneo" ],
+          "runtime": { "core_ram": { "base": "0x100000", "swap16": true }, "frame_rate": 59.185606 }
+        }
+        
+        """;
 }

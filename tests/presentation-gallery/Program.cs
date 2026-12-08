@@ -18,6 +18,12 @@ using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
 
 var gallery = Environment.GetEnvironmentVariable("GALLERY_1280") == "1";
 if (gallery) Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+if (args is ["--game-background", var gameBackgroundPng])
+{
+    GalleryOverlays.Background(gameBackgroundPng);
+    return;
+}
+
 if (args is ["--gallery-overlays", var overlayEvidence, var overlayGame])
 {
     GalleryOverlays.Run(overlayEvidence, overlayGame);
