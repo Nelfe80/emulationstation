@@ -36,6 +36,19 @@ jobs:
           ref: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d
           path: batocera-emulationstation-win32-dependencies
           persist-credentials: false
+      - name: Test typed launch requests and Windows launcher pairing
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /utf-8 /std:c++17 /Isource\es-app\src /Ibatocera-emulationstation-win32-dependencies\rapidjson\include source\tests\external_launch_session.cpp /Fesession-request.exe
+          if errorlevel 1 exit /b 1
+          session-request.exe
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /utf-8 /std:c++17 /DWIN32 /Isource\es-app\src /Isource\es-core\src source\tests\session_launcher_win32.cpp advapi32.lib /Fesession-pair.exe
+          if errorlevel 1 exit /b 1
+          session-pair.exe
+          if errorlevel 1 exit /b 1
       - name: Configure a Release x64 build for RetroBat
         run: cmake -S source -B build -G "Visual Studio 17 2022" -A x64 -DRETROBAT=ON -DGL=ON -DCEC=OFF
       - name: Build
@@ -85,7 +98,7 @@ jobs:
           @(
             'Experimental native-frontend-integration test build'
             'Target: Windows x64 / MSVC Release / RETROBAT=ON'
-            'Source commit: d10be4c1a59aac8064cffd8936db152d97495563'
+            'Source commit: 586c4e554f8b4135f6d2cfa69bcba02f30a0d925'
             'Validation build only; not a release'
             "Build commit: $env:GITHUB_SHA"
             'Windows dependencies: 468eaba48c028921a4bf2abdfa3f3a00ce8d4c0d'

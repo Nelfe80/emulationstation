@@ -44,6 +44,8 @@
 #include <mutex>
 #endif
 
+#include "services/SessionLauncherWin32.h"
+
 using namespace Utils::Platform;
 
 static std::map<std::string, std::function<BindableProperty(FileData*)>> properties =
@@ -789,6 +791,19 @@ bool FileData::launchGame(Window* window, LaunchGameOptions options)
 	if (command.empty())
 		return false;
 
+#ifdef WIN32
+	SessionLauncherWin32 pairedLauncher;
+	if (!options.externalLaunchSession.empty())
+	{
+		if (!Scripting::externalApiEnabled() || !SessionLauncherWin32::isExpectedCommand(command) || !pairedLauncher.verify())
+		{
+			Scripting::publishEvent("launch-session-rejected", { options.externalLaunchSession, "launcher-unavailable" });
+			return false;
+		}
+		command += " -launchsession " + options.externalLaunchSession;
+	}
+#endif
+
 #ifdef BATOCERA
 	AudioManager::getInstance()->prepareGameLaunch();
 #endif
@@ -798,7 +813,10 @@ bool FileData::launchGame(Window* window, LaunchGameOptions options)
 	std::string externalSession;
 	if (Scripting::externalApiEnabled())
 	{
-		auto sequence = Scripting::publishEvent("game-launching", { gameToUpdate->getPath(), system->getName(), gameToUpdate->getName() });
+		std::vector<std::string> arguments = { gameToUpdate->getPath(), system->getName(), gameToUpdate->getName() };
+		if (!options.externalLaunchSession.empty())
+			arguments.push_back(options.externalLaunchSession);
+		auto sequence = Scripting::publishEvent("game-launching", arguments);
 		if (sequence != 0)
 			externalSession = std::to_string(sequence);
 	}

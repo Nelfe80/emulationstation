@@ -491,6 +491,9 @@ std::string HttpApi::getCaps()
 	if (Scripting::externalApiEnabled())
 	{
 		writer.Key("FrontendNavigation"); writer.Int(1);
+#ifdef WIN32
+		writer.Key("LaunchSession"); writer.Int(1);
+#endif
 		writer.Key("PresentationOverlay"); writer.Int(1);
 		writer.Key("PresentationScene"); writer.Int(1);
 		writer.Key("ThemeDataBindings"); writer.Int(1);

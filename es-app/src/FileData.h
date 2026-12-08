@@ -65,6 +65,7 @@ struct LaunchGameOptions
 
 	std::string core;
 	std::string netplayClientPassword;
+	std::string externalLaunchSession;
 
 	SaveState*	saveStateInfo;
 	bool isSaveStateInfoTemporary;

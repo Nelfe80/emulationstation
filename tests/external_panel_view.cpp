@@ -117,7 +117,7 @@ int main()
 	assert(events.size() == 5 && events.back().first == "open");
 	assert(events.back().second == "new");
 
-	// Multiplayer uses the same logical Back input for two different operations.
+	// Generic legacy client: the same Back input can still be bound to two different operations.
 	assert(parseActions(R"([
 		{"id":"unready","button":"back","gesture":"press","scope":"players","label":"Unready"},
 		{"id":"leave","button":"back","gesture":"hold","scope":"players","label":"Leave","holdMs":500}

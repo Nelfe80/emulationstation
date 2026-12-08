@@ -23,11 +23,30 @@ Lire localement `GET http://127.0.0.1:1234/caps`. Exiger HTTP 200 avec un objet 
 | Actualisation de la présentation d’un jeu, si utilisée | Booléen `RefreshGamePresentation: true` et journal compatible pour suivre la commande. Cette capacité est indépendante de la navigation. |
 | Notification, badge ou progression pendant la navigation | Entiers `PresentationOverlay: 1` et `Events: 2`. Un overlay laisse les entrées à la vue active. |
 | Scène avant une partie, choix du joueur, libération du lancement ou résultats et revanche | Entiers `PresentationScene: 1` et `Events: 2`. Le client doit pouvoir identifier le jeu sélectionné. Une scène de résultats exige aussi la session ES restaurée. |
+| Session NelfePlay avec profil imposé, sur Windows | Entiers `LaunchSession: 1` et `Events: 2`, sélection prête et emulatorLauncher compatible installé à côté d’ES. |
 | Données sociales et visibilité intégrées dans le thème | Entiers `ThemeDataBindings: 1` et `Events: 2`. Le thème déclare les clés qu’il affiche. |
 
 Les routes natives sont destinées au service local. Le service dialogue avec ES sur la boucle locale IPv4. Les clients distants continuent d’utiliser les routes publiques d’APIExpose.
 
 Pour une demande avec plusieurs réponses, APIExpose fournit une modale générique et associe chaque identifiant de choix à sa propre action. Le fork expose également les compositions libres, les écrans de résultats et les valeurs dynamiques d’un thème. Le lancement depuis une scène utilise la commande du système configuré dans ES. Les modes qui nécessitent un cœur, un replay ou des options réseau spécifiques conservent leur parcours tant qu’une capacité compatible ne prend pas en charge ces paramètres. [Protocole de présentation et exemples de choix](presentation.md) · [Périmètre d’emulatorLauncher et évolutions envisagées](lancement-retrobat.md)
+
+## Lancement d’une session NelfePlay sur Windows
+
+Sur une installation qui autorise cette intégration, APIExpose vérifie le profil, le binaire du lanceur et les capacités avant de choisir son parcours. Avec ES classique, l’option désactivée ou une dépendance incompatible, il utilise son lancement existant. La libération d’une scène v1 garde sa commande habituelle. Le client peut traiter un jeu local déjà sélectionné directement dans sa liste d’origine ou dans une collection.
+
+Lire l’epoch et la sélection stable de `GET /events`. APIExpose prépare un manifeste à usage unique dans `%LOCALAPPDATA%\RetroBat\launch-sessions\<sessionId>.json` puis envoie une seule requête `POST /launch-session` sur la boucle locale. Exemple pour un jeu sélectionné dans les favoris.
+
+```json
+{"sessionId":"a37596bc00794174b820238343788b9e","epoch":"17967177403990000","system":"snes","path":"D:/RetroBat/roms/snes/Europe/Exemple.zip"}
+```
+
+Les quatre champs sont des chaînes obligatoires. L’identifiant compte 32 chiffres hexadécimaux minuscules. L’epoch est la chaîne opaque du processus ES, `system` est le système d’origine et `path` le chemin du catalogue avec sa casse. Le corps UTF-8 est limité à 16 Kio. ES rejette les champs inconnus, en double ou de type inattendu. Les paramètres métier (cœur, rôle, ports et données de connexion) sont échangés entre APIExpose et emulatorLauncher.
+
+HTTP 202 renvoie `requestId`. Le journal donne ensuite `command-result [requestId, "launch-session", sessionId, erreur]`. Une erreur vide signifie qu’ES a accepté la transition. Sur le fil d’interface, ES vérifie l’epoch, la sélection stabilisée, l’unicité de la demande et la commande configurée. Les erreurs comprennent `epoch-changed`, `session-consumed`, `frontend-not-ready`, `selection-changed`, `unsupported-game`, `launcher-unavailable` et `expired`. Les vérifications ES du jeu (y compris les éventuelles confirmations de BIOS et de format) s’appliquent encore. Le même identifiant accepté est consommé jusqu’au redémarrage d’ES.
+
+ES vérifie que la commande du système appelle le fichier `emulatorLauncher.exe` adjacent à son propre exécutable et que son SHA-256 correspond au fichier voisin `emulatorLauncher.session-v1.sha256`. Juste avant le départ, ES contrôle de nouveau la commande développée et garde le lanceur vérifié ouvert pendant l’exécution. Une modification incompatible déclenche `launch-session-rejected [sessionId, "launcher-unavailable"]`. ES transmet la ROM, les options de la commande du système et les mappings habituels, auxquels il ajoute `-launchsession <sessionId>`. Le manifeste détermine le rôle réseau pour cette partie, y compris quand la création automatique de lobby ES est activée.
+
+Pour cette demande, `game-launching [path, system, title, sessionId]` associe l’identifiant client à la séquence ES de lancement. Les événements de processus et de restauration existants gardent cette dernière séquence. La confirmation du lanceur (`<sessionId>.started.json` et son `launcherPid`) permet au client d’identifier le processus. APIExpose reste responsable du suivi des pairs, des sièges et des résultats. Après un envoi ambigu ou accepté, une reprise doit observer le journal et le reçu. Lancer une seconde commande pourrait doubler le démarrage.
 
 ## Navigation et identité du jeu
 
@@ -82,6 +101,24 @@ Exemple d’acceptation dans un panneau ES déjà ouvert. Les identifiants et le
 ```
 
 Le volet peut reprendre les listes, onglets, grilles, détails et actions contextuelles décrits dans le protocole des panneaux. Utiliser des identifiants stables pour chaque entrée. Adresser les mises à jour et la fermeture à l’instance réellement ouverte. Une session native ne doit pas consommer en parallèle les mêmes gestes via le panneau Windows. [Schéma et exemples des panneaux](README.md) · [Audit des fonctionnalités APIExpose](side-panel-parity.md)
+
+## Mise à jour du parcours de salle — APIExpose 1.9.243 (06/12/2026)
+
+La [version 1.9.243][release243], révision `6906893be898ffd395a5fc96554132550eced54f`, supprime l'attente de plusieurs salles, la carte « Votre sélection », le R maintenu et la distinction entre B court et long. Elle maintient le panneau ouvert au-delà de 45 s sans geste. Le passage au menu ES sur le même jeu n'est pas à lui seul un changement de sélection. Aucun de ces changements ne demande un nouveau type de panneau ou d'événement ES. Les versions des capacités restent inchangées.
+
+Pour une intégration native ultérieure :
+
+- Un seul volet de salle pour l'interaction courante. Utiliser un identifiant de volet propre à l'interaction, associer sa séquence d'ouverture à l'identité de la salle et au contexte du jeu, et renouveler le bail par `PATCH /panel/<id>?instance=<n>` avec `{"keepalive":true}` avant expiration (par exemple toutes les 30 s pour le bail par défaut de 120 s). Ne pas confondre l'inactivité de la manette avec une perte de session. Le bail borné reste un mécanisme de sécurité si le client disparaît.
+- À la racine, laisser Back fermer le volet nativement et traiter `panel-closed [id,instance,"back"]`, ou fournir une seule action Back press et fermer l'instance par le client. Les deux parcours sont exclusifs ; dans le second, dédupliquer l'action et son événement de fermeture. Les vues imbriquées conservent leur Back local. Ne plus envoyer de binding Back hold distinct ni de binding R pour quitter toutes les salles.
+- Distinguer une simple bascule du focus (`game-options-focus`) d'une sortie effective. Écouter la fermeture du volet ou de son menu hôte et les changements de contexte confirmés (`frontend-selection`, dont la collection, le système source et le chemin ; `navigation-completed` pour une navigation demandée). Le retour au carrousel, une autre collection, un autre jeu ou le départ d'un autre jeu peuvent signaler une sortie. Ne pas traiter une indisponibilité transitoire, un menu recouvrant ou une expiration de bail comme une preuve de geste du joueur. Sur rupture ou reset du journal, réconcilier la salle et l'état du frontend avec APIExpose.
+- APIExpose, et lui seul, décide si la salle peut être quittée : une salle en lancement, en jeu, terminée, ou dans les six dernières secondes d'un décompte connu reste protégée, de même que le lancement local en cours. L'état distant doit être revalidé avant la mutation et chaque sortie dédupliquée pour la salle et l'instance. La fermeture d'une présentation de lancement ou d'un résultat ne vaut pas demande de quitter la salle. Lors d'un remplacement de volet, distinguer la fermeture technique de l'ancienne instance de l'intention de sortie, afin de ne pas quitter la nouvelle salle par erreur.
+- Retirer les cartes « Votre sélection » et « Votre sélection d'aventures » de la composition native fournie par APIExpose ; les notifications d'invitation et de diagnostic restent des overlays génériques passifs. Les options Extended, les autres composants de thème, les modales multi-choix, les onglets et les écrans de résultats ne nécessitent aucune modification du protocole.
+
+La confirmation d'arrivée d'un invité et la limite d'annulation relèvent d'APIExpose et du journal RetroArch, pas du cycle de vie ES. Les nouveaux paramètres de port netplay doivent conserver le chemin de lancement spécialisé tant qu'un transport de paramètres de session n'est pas négocié. Voir [lancement-retrobat.md](lancement-retrobat.md). La scène native v1 ne reste pas superposée à RetroArch une fois le lancement libéré ; le mécanisme de présentation en jeu existant reste nécessaire pour attendre le véritable départ.
+
+Recette complémentaire : laisser un volet ouvert plus de 45 s en renouvelant son bail, utiliser une seule fois Back (court puis long sur deux essais), vérifier l'absence de seconde action et de déplacement de la liste, puis changer de jeu/de collection et vérifier la fermeture de l'ancienne instance. Refaire en phase de décompte protégé, en lancement, à la restauration d'ES et après une coupure du client. Vérifier le nombre de demandes de sortie côté consommateur. Le [test de routage isolé](../external_panel_back.cpp) et le [smoke test d'attente](room_wait_smoke.py) couvrent respectivement les gestes génériques et le bail avec une interface réelle ; ils ne joignent aucune salle réelle.
+
+[release243]: https://github.com/Nelfe80/RetroBat-APIExpose/releases/tag/v1.9.243
 
 ## Confirmation, erreurs et reprise
 

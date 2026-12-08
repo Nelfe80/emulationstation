@@ -114,4 +114,6 @@ Where press and hold share a button, releasing before the threshold selects the 
 
 Send `PATCH /panel/<id>?instance=<n>` with a complete `{"view": ..., "actions": [...]}` snapshot. The tree and bindings change together on the UI thread. Omit `focusId` to retain surviving selections by ID. Include the complete action list on refresh; omitting it clears bindings. Use the same instance for the independent `{"keepalive":true}` patch. Legacy flat panels retain their component patch format. Use `DELETE /panel/<id>?instance=<n>` to close. A previously closed instance cannot modify a newly opened panel with the same ID.
 
+For the single-Back regression, compile and run [external_panel_back.cpp](../external_panel_back.cpp) with the same compiler and headers as the other standalone panel tests. For the 50-second wait and lease regression on a dedicated X11 fixture, run `python3 tests/external-panel/room_wait_smoke.py` after configuring keyboard mappings and disabling the screensaver/sleep for the fixture. The tests do not contact a multiplayer service.
+
 For a working client and the negative cases, run `python3 tests/external-panel/smoke.py` with a focused ES game list. The [compatibility audit and controller scenarios](side-panel-parity.md) describe the consumer behaviors used to evaluate this interface.
