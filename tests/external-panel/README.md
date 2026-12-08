@@ -4,6 +4,21 @@ A local application can ask EmulationStation to render a panel, update its conte
 
 The fork also advertises three independent capabilities. `PresentationOverlay: 1` draws passive notifications over the frontend. `PresentationScene: 1` supports a fullscreen pre-game or results composition with controller choices. An explicit command on the displayed scene can send the selected game through the configured ES launch path. `ThemeDataBindings: 1` feeds text and visibility in a theme that declares matching keys. The ES startup splash is outside this integration. [Presentation protocol and examples (French)](presentation.md) · [RetroBat launcher behavior and compatibility (French)](lancement-retrobat.md)
 
+### Optional presentation of rows and cards
+
+A client that sees the boolean `PanelRichRows: true` in `/caps` may set a node’s optional `visual` object. Keep the ordinary label, cells, stable ID and action map. Omit `visual` when the capability is absent. ES uses the current menu theme for fonts and selection, and uses this metadata exclusively for drawing.
+
+| `visual.kind` | Node and content |
+| --- | --- |
+| `ranked` | A row. `section` inserts a section heading when it changes, `prefix` labels the rank and `value` aligns the score. `icon: "trophy"`, `trend` (−1, 0 or +1), `verified`, `pending` and `caption` decorate the row independently. Optional `fields` pairs draw compact marks before the value. `accent` supplies an optional semantic value color. |
+| `identity` | A row or card. `monogram` and optional six-digit RGB `accent` identify a player when no portrait is available. `prefix`, `section` and `caption` describe the seat and player. `signal` draws zero to four bars. `value` displays the supplied latency string when present. |
+| `anchor` | A trailing row or card that holds focus before a selection. An identity layout keeps its real seat count when this anchor is present. |
+| `metrics` | A row with exactly two `fields` label/value pairs. The `indicator` flag draws a status marker. |
+| `banner` | A row with its label, optional image and secondary text. |
+| `picker` | A list drawn over up to eight read-only `fields` pairs of context. Its selectable children and all input bindings use normal list navigation. |
+
+Text is plain UTF-8. The maximum sizes in bytes are 160 for `prefix` and `section`, 512 for `value`, `caption` and each member of a `fields` pair, and 32 for `monogram`. IDs, patch ownership, focus and action delivery follow the existing panel protocol.
+
 ## Open a panel
 
 [scoreboard.json](scoreboard.json) opens a two-tab panel on the left. With ES in the foreground and the system or game list settled, run:

@@ -50,6 +50,23 @@ int main()
 	const auto& record = tree.children[0].children[0].children[0].children[0];
 	assert(record.pinned && !record.description.empty());
 
+	ExternalPanelNode decorated;
+	assert(parseView(R"({"id":"scores","type":"list","children":[
+		{"id":"winner","type":"row","label":"Ada","visual":{"kind":"ranked","prefix":"#1","section":"Podium","value":"674,320","icon":"trophy","verified":true,"trend":1}},
+		{"id":"room","type":"row","visual":{"kind":"metrics","indicator":true,"fields":[["Inscrits","18"],["En ligne","4"]]}},
+		{"id":"inv","type":"row","visual":{"kind":"identity","monogram":"A","accent":"1177cc","signal":3,"value":"72 ms"}}]})", decorated));
+	assert(decorated.children[0].visual.verified && decorated.children[0].visual.trend == 1);
+	assert(decorated.children[1].visual.fields[1].second == "4");
+	assert(decorated.children[2].visual.signal == 3 && decorated.children[2].visual.value == "72 ms");
+	assert(parseView(R"({"id":"p","type":"list","visual":{"kind":"picker","caption":"Fantômes","fields":[["Étape","01:42"]]}})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"ranked"}})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","children":[{"id":"r","type":"row","visual":{"kind":"identity","signal":5}}]})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","children":[{"id":"r","type":"row","visual":{"kind":"identity","accent":"#0088ff"}}]})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","children":[{"id":"r","type":"row","visual":{"kind":"metrics","fields":[["Inscrits","18"]]}}]})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"picker","kind":"picker"}})", decorated));
+	assert(!parseView(R"({"id":"p","type":"list","visual":{"kind":"picker","command":"play"}})", decorated));
+	assert(decorated.visual.kind == "picker" && decorated.visual.fields.size() == 1);
+
 	std::vector<ExternalPanelBinding> actions;
 	assert(parseActions(R"([
 		{"id":"open","button":"y","gesture":"press","label":"Open"},

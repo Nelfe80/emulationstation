@@ -3,6 +3,7 @@
 #include "components/ImageComponent.h"
 #include "components/TextComponent.h"
 #include "renderers/Renderer.h"
+#include "utils/StringUtil.h"
 #include <algorithm>
 
 ExternalPanelBrowser::ExternalPanelBrowser(Window* window, const std::string& title, const Notify& notify)
@@ -57,11 +58,11 @@ void ExternalPanelBrowser::onSizeChanged()
 }
 
 void ExternalPanelBrowser::addText(const std::string& value, float x, float y, float w, float h,
-								   const std::shared_ptr<Font>& font, unsigned int color, bool wrap)
+								   const std::shared_ptr<Font>& font, unsigned int color, bool wrap, Alignment align)
 {
 	if (value.empty() || w <= 0 || h <= 0)
 		return;
-	auto text = std::make_shared<TextComponent>(mWindow, value, font, color);
+	auto text = std::make_shared<TextComponent>(mWindow, value, font, color, align);
 	text->setMultiLine(wrap ? TextComponent::MULTILINE : TextComponent::SINGLELINE);
 	text->setSize(w, h);
 	text->setPosition(x, y);
@@ -80,24 +81,56 @@ void ExternalPanelBrowser::addImage(const std::string& path, float x, float y, f
 	mVisuals.push_back(image);
 }
 
+std::shared_ptr<Font> ExternalPanelBrowser::panelFont(const std::shared_ptr<Font>& base, float minimumFraction) const
+{
+	const float extent = static_cast<float>(std::min(Renderer::getScreenHeight(), Renderer::getScreenWidth()));
+	const int size = std::max(1, static_cast<int>(extent * minimumFraction));
+	if (base->getSize() >= static_cast<int>(size * Renderer::ScreenSettings::menuFontScale()))
+		return base;
+	return Font::get(size, base->getPath(), true);
+}
+
 void ExternalPanelBrowser::drawTable(float x, float y, float w, float h, float line)
 {
+	if (drawStructuredTable(x, y, w, h, line)) return;
 	auto theme = ThemeData::getMenuTheme();
-	// The label is the fixed leading column. A shared count aligns every data cell with its header.
-	size_t count = mContent->cells.size();
-	for (const auto& entry : mRows)
-		count = std::max(count, entry.node->cells.size());
-	const float column = w / (1 + count);
+	const auto body = panelFont(theme->Text.font, .026f);
+	const auto small = panelFont(theme->TextSmall.font, .019f);
+	const auto group = panelFont(theme->Group.font, .019f);
+	const float pad = line * .24f;
+
+	// Share measured column widths across the whole list so the table does not jump when it scrolls.
+	std::vector<float> widths;
+	auto measure = [&](const std::vector<std::string>& cells) {
+		if (cells.size() > widths.size()) widths.resize(cells.size());
+		for (size_t i = 0; i < cells.size(); ++i)
+			widths[i] = std::max(widths[i], std::min(w * .43f, small->sizeText(cells[i]).x() + 2 * pad));
+	};
+	measure(mContent->cells);
+	for (const auto& entry : mRows) measure(entry.node->cells);
+	float used = 0;
+	for (auto width : widths) used += width;
+	const float scale = used > w * .63f ? w * .63f / used : 1.f;
+	const float nameWidth = w - used * scale;
+	auto values = [&](const std::vector<std::string>& cells, float top, unsigned int color) {
+		float left = x + nameWidth;
+		for (size_t i = 0; i < cells.size(); ++i)
+		{
+			float width = widths[i] * scale;
+			addText(cells[i], left + pad * .5f, top, width - pad, line, small, color, false, ALIGN_CENTER);
+			left += width;
+		}
+	};
 	if (!mContent->cells.empty())
 	{
-		for (size_t i = 0; i < mContent->cells.size(); ++i)
-			addText(mContent->cells[i], x + (i + 1) * column, y, column, line, theme->TextSmall.font, theme->TextSmall.color);
+		values(mContent->cells, y, theme->Group.color);
 		y += line;
 		h -= line;
 	}
 	const bool detail = mContent->type == "detail";
 	const float rowHeight = detail ? 3 * line : line;
-	const int capacity = std::max(1, static_cast<int>(h / rowHeight));
+	const int capacity = std::max(0, static_cast<int>(h / rowHeight));
+	if (!capacity) return;
 	const float firstY = y;
 	int screenRow = 0;
 	for (int i : visibleRows(capacity))
@@ -108,45 +141,44 @@ void ExternalPanelBrowser::drawTable(float x, float y, float w, float h, float l
 		bool cursor = i == mCursor && mTabFocus.empty();
 		bool enabled = node.enabled && (!entry.group || entry.group->enabled);
 		auto color = cursor ? theme->Text.selectedColor : theme->Text.color;
-		if (!enabled)
-			color = (color & 0xFFFFFF00) | 0x78;
-		if (cursor)
-			mBoxes.push_back({x, y, w, rowHeight, theme->Text.selectorColor});
-		if (node.pinned)
-			mBoxes.push_back({x, y, w, 1.0f, theme->Text.selectorColor});
-		float padding = line * .15f;
+		if (!enabled) color = (color & 0xFFFFFF00) | 0x78;
+		if (cursor) mBoxes.push_back({x, y, w, rowHeight, theme->Text.selectorColor});
+		if (node.pinned) mBoxes.push_back({x, y, w, 1.0f, theme->Text.selectorColor});
 		if (node.type == "group")
 		{
 			mBoxes.push_back({x, y, w, line, theme->Group.backgroundColor});
-			addText(node.label, x + padding, y, w - padding, line, theme->Group.font, theme->Group.color);
+			addText(Utils::String::toUpper(node.label), x + pad, y, w - 2 * pad, line, group, theme->Group.color);
 			continue;
 		}
+		float inset = pad;
 		if (!node.image.empty())
 		{
-			const float img = std::min(line, column * .35f);
-			addImage(node.image, x + padding, y, img, img);
-			padding += img;
+			const float img = std::min(line, nameWidth * .35f);
+			addImage(node.image, x + inset, y, img, img);
+			inset += img + pad * .5f;
 		}
 		if (detail)
 		{
-			addText(node.label, x + padding, y, w - padding, line, theme->Text.font, color);
+			addText(node.label, x + inset, y, w - inset - pad, line, body, color);
 			std::string value;
 			for (const auto& cell : node.cells)
 				value += (value.empty() ? "" : "  ") + cell;
-			addText(value, x + padding, y + line, w - padding, 2 * line, theme->TextSmall.font, color, true);
+			addText(value, x + inset, y + line, w - inset - pad, 2 * line, small, color, true);
 		}
 		else
 		{
-			addText(node.label, x + padding, y, column - padding, line, theme->Text.font, color);
-			for (size_t j = 0; j < node.cells.size(); ++j)
-				addText(node.cells[j], x + (j + 1) * column, y, column, line, theme->TextSmall.font, color);
+			addText(node.label, x + inset, y, nameWidth - inset, line, body, color);
+			values(node.cells, y, color);
 		}
 	}
 }
 
 void ExternalPanelBrowser::drawCards(float x, float y, float w, float h, float line)
 {
+	if (drawStructuredCards(x, y, w, h, line)) return;
 	auto theme = ThemeData::getMenuTheme();
+	const auto body = panelFont(theme->Text.font, .026f);
+	const auto small = panelFont(theme->TextSmall.font, .019f);
 	const bool carousel = mContent->type == "carousel";
 	const int columns = carousel ? 1 : mContent->columns;
 	const int rows = carousel ? 1 : std::max(1, static_cast<int>(h / (line * 4)));
@@ -170,14 +202,53 @@ void ExternalPanelBrowser::drawCards(float x, float y, float w, float h, float l
 			addImage(node.image, left + pad, top + pad, width, imageH);
 			labelY += imageH;
 		}
-		addText(node.label, left + pad, labelY, width, line, theme->Text.font, color);
+		addText(node.label, left + pad, labelY, width, line, body, color, false, ALIGN_CENTER);
 		for (const auto& cell : node.cells)
 		{
 			labelY += line;
 			if (labelY + line > top + cellH)
 				break;
-			addText(cell, left + pad, labelY, width, line, theme->TextSmall.font, color);
+			addText(cell, left + pad, labelY, width, line, small, color, false, ALIGN_CENTER);
 		}
+	}
+}
+
+void ExternalPanelBrowser::drawTabs(const ExternalPanelNode& tabs, float y, float height)
+{
+	if (tabs.children.empty()) return;
+	auto theme = ThemeData::getMenuTheme();
+	const auto font = panelFont(theme->Text.font, .026f);
+	const float width = mSize.x(), pad = height * .4f;
+	size_t current = 0;
+	std::vector<float> widths;
+	std::vector<std::string> labels;
+	for (size_t i = 0; i < tabs.children.size(); ++i)
+	{
+		if (tabs.children[i].id == mSelections[tabs.id]) current = i;
+		labels.push_back(Utils::String::toUpper(tabs.children[i].label));
+		widths.push_back(std::min(width, font->sizeText(labels.back()).x() + 2 * pad));
+	}
+	// Keep the selected tab completely visible, including with translated names.
+	size_t first = current;
+	float used = widths[current];
+	while (first > 0 && used + widths[first - 1] <= width) used += widths[--first];
+	float x = 0;
+	for (size_t i = first; i < tabs.children.size() && x < width; ++i)
+	{
+		const auto& tab = tabs.children[i];
+		bool active = i == current && tab.enabled;
+		if (active) mBoxes.push_back({x, y, widths[i], height, theme->Text.selectorColor});
+		auto color = active ? theme->Text.selectedColor : theme->Text.color;
+		if (!tab.enabled) color = (color & 0xFFFFFF00) | 0x78;
+		addText(labels[i], x + pad * .5f, y, widths[i] - pad, height, font, color, false, ALIGN_CENTER);
+		x += widths[i];
+	}
+	const float rule = std::max(1.f, height * .055f);
+	mBoxes.push_back({0, y + height - rule, width, rule, theme->Text.selectorColor});
+	if (mTabFocus == tabs.id)
+	{
+		float left = used - widths[current];
+		mBoxes.push_back({left, y + height - 2 * rule, widths[current], rule, theme->Text.selectedColor});
 	}
 }
 
@@ -188,72 +259,52 @@ void ExternalPanelBrowser::rebuild()
 	if (mSize.x() <= 0 || mSize.y() <= 0 || mRoot.id.empty())
 		return;
 	auto theme = ThemeData::getMenuTheme();
-	float line = theme->Text.font->getHeight() * 1.25f;
-	float pad = std::min(mSize.x() * .04f, line * .5f), w = mSize.x() - 2 * pad;
-	float y = pad;
-	addText(mTitle, pad, y, w, line, theme->Title.font, theme->Title.color);
-	y += line * 1.25f;
-	for (const ExternalPanelNode* tabs : mTabs)
+	const auto title = panelFont(theme->Title.font, .039f);
+	const auto body = panelFont(theme->Text.font, .026f);
+	const auto small = panelFont(theme->TextSmall.font, .019f);
+	const float line = body->getHeight(1.22f), pad = std::min(mSize.x() * .035f, line * .48f);
+	const float width = mSize.x();
+	const float titleHeight = title->getHeight(1.5f);
+	float y = pad * .6f;
+	addText(Utils::String::toUpper(mTitle), pad, y, width - 2 * pad, titleHeight, title, theme->Title.color, false, ALIGN_CENTER);
+	y += titleHeight + pad * .5f;
+	const float tabHeight = body->getHeight(1.4f);
+	for (const auto* tabs : mTabs)
 	{
-		if (tabs->children.empty())
-			continue;
-		int current = 0;
-		for (size_t i = 0; i < tabs->children.size(); ++i)
-			if (tabs->children[i].id == mSelections[tabs->id])
-				current = static_cast<int>(i);
-		int visible = std::max(1, std::min(static_cast<int>(tabs->children.size()), static_cast<int>(w / (line * 2.5f))));
-		int first = std::max(0, current - visible + 1);
-		float width = w / visible;
-		for (int i = first; i < first + visible; ++i)
-		{
-			float left = pad + (i - first) * width;
-			auto color = theme->Text.color;
-			if (i == current && tabs->children[i].enabled)
-			{
-				bool focused = mTabFocus == tabs->id;
-				mBoxes.push_back({left, focused ? y : y + line - 2, width, focused ? line : 2, theme->Text.selectorColor});
-				if (focused)
-					color = theme->Text.selectedColor;
-			}
-			if (!tabs->children[i].enabled)
-				color = (color & 0xFFFFFF00) | 0x78;
-			addText(tabs->children[i].label, left + 2, y, width - 4, line, theme->TextSmall.font, color);
-		}
-		y += line;
+		drawTabs(*tabs, y, tabHeight);
+		y += tabHeight;
 	}
-	if (!mContent)
-		return;
+	if (!mContent) return;
 	if (!mContent->label.empty())
 	{
-		addText(mContent->label, pad, y, w, line, theme->TextSmall.font, theme->TextSmall.color);
+		addText(mContent->label, pad, y, width - 2 * pad, line, small, theme->TextSmall.color);
 		y += line;
 	}
 	float h = mSize.y() - pad - y;
-	if (h < line)
-		return;
+	if (h < line) return;
 	if (mCursor >= 0 && h >= line * 4)
 	{
 		const auto& description = mRows[mCursor].node->description;
 		if (!description.empty())
 		{
-			const float previewHeight = std::min(h * 0.35f, line * 6.0f);
+			const float textHeight = small->sizeWrappedText(description, width - 2 * pad).y();
+			const float previewHeight = std::min(h * .35f, std::max(line, textHeight + .6f * pad));
 			h -= previewHeight;
-			mBoxes.push_back({pad, y + h, w, 1.0f, theme->Text.selectorColor});
-			addText(description, pad, y + h + line * 0.15f, w, previewHeight - line * 0.15f, theme->TextSmall.font,
-					theme->TextSmall.color, true);
+			mBoxes.push_back({pad, y + h, width - 2 * pad, 1.f, theme->Text.separatorColor});
+			addText(description, pad, y + h + pad * .3f, width - 2 * pad, previewHeight - pad * .3f, small, theme->Text.color, true);
 		}
 	}
 	if (mContent->type == "grid" || mContent->type == "carousel")
-		drawCards(pad, y, w, h, line);
+		drawCards(pad, y, width - 2 * pad, h, line);
 	else
-		drawTable(pad, y, w, h, line);
+		drawTable(0, y, width, h, line);
 }
 
 void ExternalPanelBrowser::render(const Transform4x4f& parentTrans)
 {
 	auto trans = parentTrans * getTransform();
 	Renderer::setMatrix(trans);
-	Renderer::drawRect(0, 0, mSize.x(), mSize.y(), ThemeData::getMenuTheme()->Background.centerColor);
+	Renderer::drawRect(0, 0, mSize.x(), mSize.y(), ThemeData::getMenuTheme()->Background.centerColor | 0xFF);
 	auto pos = trans.translation();
 	Renderer::pushClipRect(static_cast<int>(pos.x()), static_cast<int>(pos.y()), static_cast<int>(mSize.x()),
 						   static_cast<int>(mSize.y()));
@@ -263,3 +314,5 @@ void ExternalPanelBrowser::render(const Transform4x4f& parentTrans)
 		visual->render(trans);
 	Renderer::popClipRect();
 }
+
+#include "guis/ExternalPanelStructured.inl"
