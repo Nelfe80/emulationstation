@@ -1,0 +1,59 @@
+name: Carbon panel gallery 1280x1024
+
+on:
+  push:
+    branches: [build/native-frontend-integration-windows-x64]
+    paths:
+      - .github/workflows/presentation-gallery-1280.yml
+      - tests/presentation-gallery/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  gallery:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GALLERY_1280: '1'
+      VIEW_THEME: carbon
+      ES_RUN: '48021736990'
+      LAUNCHER_RUN: '48005364988'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Nelfe80/RetroBat-APIExpose
+          ref: c76237466c658f2d42024a138802a0d529cf38a3
+          path: api-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Nelfe80/emulatorlauncher
+          ref: 9921fac8fe74e87a194fb438601be7f7ccca0fa7
+          path: api-source/bench-source
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build the gallery against the pinned API
+        run: |
+          Copy-Item tests/presentation-gallery/*.cs api-source/tests/harness/native-views/ -Force
+          dotnet build api-source/tests/harness/native-views/NativeViews.csproj -c Release -o "$env:RUNNER_TEMP/viewprobe"
+      - name: Install the original RetroBat and software graphics fixtures
+        run: ./api-source/bench-source/tests/launch-bench/install.ps1
+      - name: Capture Carbon in EmulationStation and APIExpose
+        working-directory: api-source
+        run: python ../tests/presentation-gallery/windows-gallery.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Carbon-1280x1024-Windows
+          path: ${{ runner.temp }}/launch-bench/evidence
+          if-no-files-found: warn
+          retention-days: 14

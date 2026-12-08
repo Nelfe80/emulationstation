@@ -1,0 +1,259 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using RetroBat.Api.Infrastructure;
+using RetroBat.Api.Leaderboard;
+using static RetroBat.Api.Leaderboard.LeaderboardOverlayService;
+
+internal static class GalleryCapture
+{
+    internal sealed record Entry(string Family, string Id, string Label, string Side, string Renderer,
+        string? Path, string? Note);
+    private static readonly Size Size = new(1280, 1024);
+
+    internal static async Task Run(string rom, string evidence, Process es, string epoch, HttpClient http,
+        LeaderboardOverlayService native, NativePresentationMessages messages, EsMenuStyle style,
+        Func<string, Func<string[], bool>?, int, Task<EsPresentationEvent>> Event, Func<string, Task> Input)
+    {
+        var root = Directory.CreateDirectory(Path.Combine(evidence, "gallery")).FullName;
+        var entries = new List<Entry>();
+        var failures = new List<string>();
+        var catalog = GalleryFixtures.Create(rom).ToList();
+        catalog.AddRange(Launches(rom));
+        if (catalog.Select(s => (s.Family,s.Id)).Distinct().Count() != catalog.Count)
+            throw new InvalidDataException("Gallery cases have duplicate names");
+        using var classic = new LeaderboardOverlayService(NullLogger<LeaderboardOverlayService>.Instance);
+        void SaveManifest()
+        {
+            var target = Path.Combine(root, "manifest.json");
+            File.WriteAllText(target + ".tmp", JsonSerializer.Serialize(new { width = Size.Width, height = Size.Height,
+                theme = style.ThemeSet, captures = entries, failures }, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(target + ".tmp", target, true);
+        }
+
+        async Task Save(string family, string id, string label, string side, string renderer, string? note = null)
+        {
+            var relative = $"{family}/{id}/{side}.png";
+            var target = Path.Combine(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            // The capture is the composited physical screen. ES and WinForms have different window bounds.
+            await Task.Delay(650);
+            es.Refresh();
+            var win = es.MainWindowHandle;
+            var origin = new Point();
+            if (win == IntPtr.Zero || !ProbeWindow.GetClientRect(win, out var rect) ||
+                !ProbeWindow.ClientToScreen(win, ref origin) ||
+                new Size(rect.Right-rect.Left,rect.Bottom-rect.Top) != Size || origin != Point.Empty ||
+                new Size(GetSystemMetrics(0),GetSystemMetrics(1)) != Size)
+                throw new InvalidDataException($"Window or screen is not 1280x1024 at (0,0): origin={origin}, screen={GetSystemMetrics(0)}x{GetSystemMetrics(1)}");
+            using var frame = new Bitmap(Size.Width, Size.Height, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(frame)) g.CopyFromScreen(Point.Empty, Point.Empty, Size);
+            int ink = 0;
+            for (int y = 8; y < Size.Height; y += 7)
+                for (int x = 8; x < Size.Width; x += 7)
+                {
+                    var c = frame.GetPixel(x,y);
+                    if (Math.Max(c.R, Math.Max(c.G,c.B)) > 100) ink++;
+                }
+            if (ink < 30) throw new InvalidDataException("Black frame: " + relative);
+            frame.Save(target, ImageFormat.Png);
+            entries.Add(new(family,id,label,side,renderer,relative,note));
+            SaveManifest();
+            Console.WriteLine("CAPTURE " + relative);
+        }
+
+        void Show(LeaderboardOverlayService service, object model)
+        {
+            switch (model)
+            {
+                case Contenu ranking: service.Ouvrir(style, ranking); break;
+                case ContenuDefis challenges: service.OuvrirDefis(style, challenges); break;
+                case ContenuMultiplayer multi: service.OuvrirMultiplayer(style, multi); break;
+                default: throw new ArgumentOutOfRangeException(nameof(model));
+            }
+        }
+
+        async Task CaptureClassic(GalleryCase sample)
+        {
+            Show(classic, sample.Model);
+            try
+            {
+                await Wait(() => classic.Affiche && !classic.NativeOwnsInput &&
+                    (classic.EstAuPremierPlan() || classic.PrendreLeFocus()), "WinForms failed to acquire " + sample.Id);
+                await Save(sample.Family,sample.Id,sample.Label,"apiexpose","APIExpose WinForms");
+            }
+            finally { classic.Fermer(); }
+        }
+
+        async Task Attempt(string label, Func<Task> work)
+        {
+            try { await work(); }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"FAILED {label} {ex}");
+                failures.Add(label + ": " + ex.Message);
+                SaveManifest();
+            }
+        }
+
+        foreach (var sample in catalog)
+        {
+            if (!sample.Native)
+            {
+                entries.Add(new(sample.Family,sample.Id,sample.Label,"es-native","APIExpose WinForms",null,
+                    "Cet état utilise la fenêtre APIExpose, y compris avec la présentation native activée."));
+                continue;
+            }
+            await Attempt(sample.Id + "/es-native", async () =>
+            {
+                Show(native,sample.Model);
+                try
+                {
+                    await Wait(() => native.NativeCurrentPanel != null && native.NativeOwnsInput, "ES did not acquire " + sample.Id);
+                    await Event("panel-opened", null, 10);
+                    await Save(sample.Family,sample.Id,sample.Label,"es-native","EmulationStation");
+                }
+                finally
+                {
+                    native.Fermer();
+                    await Wait(() => !native.NativeOwnsInput, "ES did not release " + sample.Id, 28);
+                }
+            });
+        }
+
+        // Docked panel on the genuine Extended menu, with each side holding focus.
+        var rankingCase = catalog.First(c => c.Native && c.Model is Contenu);
+        await Attempt("extended", async () =>
+        {
+            ProbeWindow.keybd_event(0x0D, 0x1C, 0, UIntPtr.Zero);
+            EsPresentationEvent menu;
+            try { menu = await Event("game-options-opened", a => a.Length == 3 && EsReturnedGame.SamePath(a[1],rom), 10); }
+            finally { ProbeWindow.keybd_event(0x0D,0x1C,2,UIntPtr.Zero); }
+            try
+            {
+                Show(native,rankingCase.Model);
+                await Wait(() => native.NativeCurrentPanel != null,"Missing dock");
+                await Event("game-options-focus", a => a.SequenceEqual(new[] { menu.Sequence.ToString(),"menu" }),12);
+                await Save("extended","menu","Options étendues · focus menu","es-native","EmulationStation");
+                await Input("left");
+                await Event("game-options-focus", a => a.SequenceEqual(new[] { menu.Sequence.ToString(),"panel" }),12);
+                await Save("extended","panel","Options étendues · focus volet","es-native","EmulationStation");
+            }
+            finally { native.Fermer(); await Wait(() => !native.NativeOwnsInput,"Extended release",28); }
+            try
+            {
+                Show(classic,rankingCase.Model);
+                // Opening the legacy left pane keeps focus with the Extended menu until explicitly requested.
+                await Task.Delay(950);
+                if (!classic.Affiche) throw new IOException("Classic dock absent");
+                await Save("extended","menu","Options étendues · focus menu","apiexpose","ES + APIExpose WinForms");
+                await Wait(() => classic.PrendreLeFocus(),"Classic dock focus");
+                await Save("extended","panel","Options étendues · focus volet","apiexpose","ES + APIExpose WinForms");
+            }
+            finally { classic.Fermer(); }
+            await Task.Delay(400);
+            await Input("b");
+            await Event("game-options-closed",a => a[0] == menu.Sequence.ToString(),10);
+        });
+
+        foreach (var sample in catalog) await Attempt(sample.Id + "/apiexpose", () => CaptureClassic(sample));
+        await Task.Delay(350);
+        foreach (var dialog in new[] { false,true })
+        {
+            var id = dialog ? "message" : "notification";
+            var label = dialog ? "Message à acquitter" : "Notification";
+            var message = dialog ? "Confirmer le retour au salon ?" : "La session est prête.";
+            await Attempt(id + "/es-native", async () =>
+            {
+                if (!await messages.TryShowAsync(dialog,message,default)) throw new IOException("Native message declined");
+                var opened = await Event(dialog ? "panel-opened" : "overlay-opened", a => a[0].StartsWith(dialog ? "message." : "notify."),15);
+                await Save("messages",id,label,"es-native","EmulationStation");
+                if (dialog) await Input("b");
+                await Event(dialog ? "panel-closed" : "overlay-closed", a => a[0] == opened.Args[0],15);
+            });
+            await Attempt(id + "/apiexpose", async () =>
+            {
+                using var response = await http.PostAsync(dialog ? "messagebox" : "notify",new StringContent(message,Encoding.UTF8,"text/plain"));
+                response.EnsureSuccessStatusCode();
+                await Save("messages",id,label,"apiexpose","ES · commande classique d’APIExpose");
+                if (dialog) { await Input("a"); await Task.Delay(500); }
+                else await Task.Delay(5500);
+            });
+        }
+
+        await Attempt("results", async () =>
+        {
+            using var response = await http.PostAsync("launch",new StringContent(rom));
+            response.EnsureSuccessStatusCode();
+            var launched = await Event("game-launching",a => a.Length>=2 && a[1]=="nes" && EsReturnedGame.SamePath(a[0],rom),30);
+            await Wait(() => Process.GetProcessesByName("retroarch").Any(p => { p.Dispose(); return true; }),"Missing RA",35);
+            using var stopped = new CancellationTokenSource();
+            var quit = Task.Run(async () =>
+            {
+                using var udp = new UdpClient();
+                var bytes = Encoding.ASCII.GetBytes("QUIT\n");
+                while (!stopped.IsCancellationRequested)
+                {
+                    await udp.SendAsync(bytes,bytes.Length,"127.0.0.1",55481);
+                    await Task.Delay(300);
+                }
+            });
+            try { await Event("frontend-restored",a => a.Length==3 && a[0]==launched.Sequence.ToString(),45); }
+            finally { stopped.Cancel(); await quit; }
+            var result = new EcranDeFin("salon-galerie","coop","Résultats","Pair NES","02:42",null,
+                [new(1,"Alex","",null,"A","1420","+12",true,1,"MVP",[]), new(2,"Sam","",null,"B","1400","+8",false,2,"",[])],
+                null,"Partie terminée","Coopération",new("Résumé","Victoire","","Maintenir","Revanche","Quitter"),"a","b")
+                { EsReturn = new(epoch,launched.Sequence,"nes",rom), NativeAction = _ => { } };
+            foreach (bool confirm in new[] { false,true })
+            {
+                var sample = new GalleryCase(confirm ? "confirmation-revanche" : "resultats","scenes",
+                    confirm ? "Confirmation de revanche" : "Résultats",
+                    ((ContenuMultiplayer)catalog.First(c => c.Model is ContenuMultiplayer).Model) with
+                    { PleinEcran=true,Lancement=null, Fin=result with { ConfirmRematch=confirm } });
+                Show(native,sample.Model);
+                try
+                {
+                    await Event("scene-presented",null,18);
+                    await Wait(() => native.ANousLaMain && native.NativeOwnsInput,"Missing results scene");
+                    await Save(sample.Family,sample.Id,sample.Label,"es-native","EmulationStation");
+                }
+                finally { native.Fermer(); await Wait(() => !native.NativeOwnsInput,"Result release",28); }
+                await CaptureClassic(sample);
+            }
+        });
+
+        SaveManifest();
+        if (failures.Count > 0) throw new InvalidDataException(string.Join("\n",failures));
+    }
+
+    private static IEnumerable<GalleryCase> Launches(string rom)
+    {
+        JoueurDeLancement Player(int seat,string name,EtatAuLancement state,string label,int ping,int bars) =>
+            new(seat,name,"",null,"FR","","","","","","",state,label,ping,bars,DateTime.UtcNow);
+        foreach (var type in new[]{"coop","combat"})
+        {
+            var launch = new EcranDeLancement("galerie-"+type,type,type=="coop" ? "CO-OP" : "VERSUS","Pair NES","NELFEPLAY","Synchronisation",null,
+                [Player(1,"Alex",EtatAuLancement.Pret,"Prêt",28,4),Player(2,"Sam",EtatAuLancement.Synchronisation,"Connexion",84,2)],
+                "","","","",["Connexion","Partie"],0,"À vous !",null,false,"Réessayer","Quitter","Maintenir","a","b");
+            yield return new GalleryCase("lancement-"+type,"scenes","Lancement "+type,
+                new ContenuMultiplayer(["Salon"],0,true,"","", "",null,[],-1,"","",[],PleinEcran:true,Lancement:launch) { NativeRom=rom },false);
+        }
+    }
+
+    private static async Task Wait(Func<bool> ready,string error,int seconds=15)
+    {
+        var timer=Stopwatch.StartNew();
+        while (timer.Elapsed.TotalSeconds < seconds)
+        {
+            if (ready()) return;
+            await Task.Delay(125);
+        }
+        throw new TimeoutException(error);
+    }
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+}

@@ -1,0 +1,203 @@
+"""Capture both render paths on one 1280x1024 Windows desktop with stock Carbon."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+import traceback
+import xml.etree.ElementTree as ET
+
+SIZE = (1280, 1024)
+BENCH = Path(os.environ["RUNNER_TEMP"]) / "launch-bench"
+RESULT = BENCH / "evidence"
+ROOT = BENCH / "host"
+STATION = ROOT / "emulationstation"
+CONFIG = STATION / ".emulationstation"
+PLUGIN = ROOT / "plugins/Bench"
+DLL = BENCH.parent / "viewprobe/RetroBat.Api.Tests.dll"
+
+
+def record(name, value):
+    (RESULT / name).write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def prepare_desktop():
+    user = ctypes.windll.user32
+    user.SetProcessDPIAware()
+    def actual_size():
+        return (user.GetSystemMetrics(0), user.GetSystemMetrics(1))
+    initial = actual_size()
+    attempts = []
+    if initial != SIZE:
+        command = "$ErrorActionPreference='Stop'; Set-DisplayResolution -Width 1280 -Height 1024 -Force"
+        process = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                 capture_output=True, text=True, errors="replace", timeout=35)
+        attempts.append({"exit": process.returncode, "message": (process.stdout + process.stderr).strip()})
+        for _ in range(25):
+            if actual_size() == SIZE:
+                break
+            time.sleep(.2)
+    record("desktop.json", {"initial": initial, "actual": actual_size(), "requested": SIZE, "attempts": attempts})
+    if actual_size() != SIZE:
+        raise RuntimeError(f"Windows primary display is {actual_size()}, expected {SIZE}: {attempts}")
+
+
+def load_runner():
+    # Materialize the pinned fixture with the two display arguments for this pass.
+    # Keep its actual RetroBat config, ROM generator and input setup.
+    src = Path("bench-source/tests/launch-bench/pair.py")
+    dest = BENCH / "gallery-support"
+    dest.mkdir(exist_ok=True)
+    source = src.read_text(encoding="utf-8")
+    old = "'--windowed','--resolution','640','480'"
+    new = "'--resolution','1280','1024','--fullscreen-borderless'"
+    if source.count(old) != 1:
+        raise ValueError("Unexpected command for the verified EmulationStation fixture")
+    (dest / "pair.py").write_text(source.replace(old, new), encoding="utf-8")
+    sys.path.insert(0, str(dest))
+    import pair
+    sys.path.insert(0, str(Path("tests/harness/native-views").resolve()))
+    import run
+    return pair, run
+
+
+def edit_settings(entries):
+    path = CONFIG / "es_settings.cfg"
+    dom = ET.parse(path)
+    for key, (typ, val) in entries.items():
+        for old in dom.getroot().findall(f"./*[@name='{key}']"):
+            dom.getroot().remove(old)
+        ET.SubElement(dom.getroot(), typ, name=key, value=val)
+    dom.write(path, encoding="utf-8", xml_declaration=True)
+
+
+def prepare_station(pair, runner):
+    artifacts = BENCH / "frontend-build"
+    pair.get_build("Nelfe80/emulationstation", os.environ["ES_RUN"], "EmulationStation-native-frontend-integration-Windows-x64", artifacts)
+    exe = next(artifacts.rglob("emulationstation.exe"))
+    digest = pair.fingerprint(exe)
+    assert next(artifacts.rglob("SHA256SUMS.txt")).read_text(encoding="utf-8-sig").split()[0].lower() == digest.lower()
+    shutil.copy2(exe, STATION / exe.name)
+    launcher = BENCH / "launcher-build"
+    pair.get_build("Nelfe80/emulatorlauncher", os.environ["LAUNCHER_RUN"], "emulatorLauncher-windows", launcher)
+    for file in ("emulatorLauncher.exe", "EmulatorLauncher.Common.dll", "emulatorLauncher.session-v1.sha256"):
+        shutil.copy2(next(launcher.rglob(file)), STATION / file)
+    launch_digest = pair.fingerprint(STATION / "emulatorLauncher.exe")
+    assert launch_digest.lower() == (STATION / "emulatorLauncher.session-v1.sha256").read_text(encoding="utf-8-sig").strip().lower()
+    record("builds.json", {"esRun": os.environ["ES_RUN"], "esSha256": digest, "launcherRun": os.environ["LAUNCHER_RUN"],
+                           "launcherSha256": launch_digest, "api": "c76237466c658f2d42024a138802a0d529cf38a3"})
+    rom = pair.prepare(ROOT, 55481)
+    keys = ET.Element("inputList")
+    keyboard = ET.SubElement(keys,"inputConfig", type="keyboard", deviceName="Keyboard", deviceGUID="-1")
+    for name, key in runner.KEYS.items():
+        ET.SubElement(keyboard, "input", name=name, type="key", id=str(key), value="1")
+    ET.ElementTree(keys).write(CONFIG / "es_input.cfg", encoding="utf-8", xml_declaration=True)
+    theme = CONFIG / "themes/es-theme-carbon"
+    assert (theme / "theme.xml").is_file(), "The RetroBat distribution is missing stock Carbon"
+    shutil.copytree("theme-overlays/es-theme-carbon/nelfeplay", theme / "nelfeplay", dirs_exist_ok=True)
+    edit_settings({"ThemeSet": ("string", "es-theme-carbon"), "ThemeColorSet": ("string", "blue"),
+                   "Windowed": ("bool", "false"), "InvertButtons": ("bool", "false"), "GameOptionsAtNorth": ("bool", "false")})
+    for directory in ("tools", "resources"):
+        (PLUGIN / directory).mkdir(exist_ok=True, parents=True)
+    return rom
+
+
+def probe(name, args, timeout=900):
+    path = RESULT / (name + ".log")
+    with path.open("w", encoding="utf-8", errors="replace") as out:
+        code = subprocess.run(["dotnet", str(DLL), *map(str, args)], cwd=PLUGIN, stdout=out,
+                              stderr=subprocess.STDOUT, timeout=timeout).returncode
+    print(path.read_text(encoding="utf-8", errors="replace")[-10000:], flush=True)
+    if code:
+        raise RuntimeError(f"Probe {name} returned {code}")
+
+
+def panels(pair, rom):
+    frontend = pair.Frontend(ROOT, rom, RESULT)
+    def selected():
+        try:
+            state = pair.http_json("/events").get("state", {})
+        except (ConnectionError, TimeoutError):
+            return False
+        pick = (state.get("selection") or {}).get("args", [])
+        return ((state.get("availability") or {}).get("event") == "frontend-ready" and len(pick) == 5
+                and pick[0] == "gamelist" and pick[3] == "nes" and Path(pick[4]) == rom)
+    try:
+        pair.wait_for(selected, "ES game selected", [("ES", frontend.proc)], seconds=70)
+        probe("panels", [rom, RESULT, frontend.proc.pid])
+    finally:
+        pair.stop_ra(55481)
+        frontend.proc.terminate()
+        frontend.proc.wait(timeout=15)
+        pair.evidence(ROOT, RESULT, "frontend")
+
+
+def playing():
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(.4)
+            sock.sendto(b"GET_STATUS\n", ("127.0.0.1", 55481))
+            return "PLAYING" in sock.recv(4096).decode(errors="replace")
+    except OSError:
+        return False
+
+
+def game_overlays(pair, rom):
+    retroarch = ROOT / "emulators/retroarch"
+    driver = next(path for path in (BENCH / "mesa").rglob("opengl32.dll") if path.parent.name == "x64")
+    for dll in driver.parent.glob("*.dll"):
+        shutil.copy2(dll, retroarch)
+    edit_settings({"global.retroarch.video_driver": ("string", "gl"), "global.retroarch.video_fullscreen": ("string", "true"),
+                   "global.retroarch.video_windowed_fullscreen": ("string", "true"), "global.netplay": ("string", "0")})
+    cmd = [str(STATION / "emulatorLauncher.exe"), "-system", "nes", "-emulator", "libretro",
+           "-core", "nestopia", "-rom", str(rom)]
+    proc = subprocess.Popen(cmd, cwd=STATION, env={**os.environ, "GALLIUM_DRIVER": "llvmpipe"})
+    try:
+        pair.wait_for(playing, "RetroArch running the gallery cartridge", [("emulatorLauncher", proc)], seconds=90)
+        record("game.json", {"playing": True, "core": "nestopia", "display": SIZE, "cartridge": rom.name,
+                             "decoration": "standard 5:4; attributed player side rails require a wider display"})
+        probe("game-overlays", ["--gallery-overlays", RESULT, rom], timeout=210)
+        assert playing(), "RetroArch stopped while capturing game overlays"
+    finally:
+        for _ in range(16):
+            if proc.poll() is not None:
+                break
+            pair.stop_ra(55481)
+            time.sleep(.25)
+        if proc.poll() is None:
+            subprocess.run(["taskkill", "/pid", str(proc.pid), "/T", "/F"], capture_output=True)
+        pair.evidence(ROOT, RESULT, "game")
+
+
+def main():
+    RESULT.mkdir(exist_ok=True)
+    prepare_desktop()
+    pair, runner = load_runner()
+    rom = prepare_station(pair, runner)
+    errors = []
+    for stage in (panels, game_overlays):
+        try:
+            stage(pair, rom)
+        except Exception:
+            errors.append({"stage": stage.__name__, "trace": traceback.format_exc()})
+            print(errors[-1]["trace"], flush=True)
+    sizes = {}
+    for path in sorted(RESULT.rglob("*.png")):
+        with path.open("rb") as file:
+            header = file.read(24)
+        if header[:8] == b"\x89PNG\r\n\x1a\n":
+            sizes[path.relative_to(RESULT).as_posix()] = struct.unpack(">II",header[16:24])
+    record("png-dimensions.json", sizes)
+    record("execution.json", {"errors": errors, "pngCount": len(sizes)})
+    assert sizes and all(v == SIZE for v in sizes.values()), f"Unexpected gallery sizes: {sizes}"
+    if errors:
+        raise RuntimeError("One or more gallery stages failed; see execution.json")
+
+
+if __name__ == "__main__":
+    main()
