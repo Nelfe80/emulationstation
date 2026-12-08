@@ -28,6 +28,8 @@ internal static class GalleryCapture
         var entries = new List<Entry>();
         var failures = new List<string>();
         var widths = new List<object>();
+        var fallbacks = new List<object>();
+        var fallbackOnly = Environment.GetEnvironmentVariable("GALLERY_FALLBACK_ONLY") == "1";
         var catalog = GalleryFixtures.Create(rom).ToList();
         catalog.AddRange(Launches(rom));
         if (catalog.Select(s => (s.Family,s.Id)).Distinct().Count() != catalog.Count)
@@ -68,6 +70,15 @@ internal static class GalleryCapture
             if (ink < 30) throw new InvalidDataException("Black frame: " + relative);
             // Retain the actual display even if an assertion fails, to permit inspection after CI.
             frame.Save(target, ImageFormat.Png);
+            if (family=="extended" && side=="es-native")
+            {
+                var expected = Size.Width * (native.NativeCurrentPanel?.WidthPercent ?? 50) / 100;
+                var (blue,red) = HeaderPixels(frame,expected);
+                if (blue<8 || red>5 || (id=="menu") == native.ANousLaMain)
+                    throw new InvalidDataException($"Extended dock does not match {id}: blue={blue}, red={red}, panelOwnsFocus={native.ANousLaMain}");
+                widths.Add(new {family,id,side,requestedWidth=expected,blueTabRows=blue,redLogoSamples=red,panelOwnsFocus=native.ANousLaMain});
+                File.WriteAllText(Path.Combine(root,"panel-geometry.json"), JsonSerializer.Serialize(widths));
+            }
             if (id is "world-world" or "multiplayer-friends" or "challenges-mass-run-open")
             {
                 var measured = side == "es-native" ? LeftPanelWidth(frame) : ForegroundClientWidth();
@@ -124,6 +135,37 @@ internal static class GalleryCapture
                 await Save(sample.Family,sample.Id,sample.Label,"apiexpose","APIExpose WinForms");
             }
             finally { classic.Fermer(); }
+        }
+
+        async Task CaptureFallback(GalleryCase sample)
+        {
+            // Use the configured native service. Let production code choose the renderer for this model.
+            Show(native, sample.Model);
+            try
+            {
+                await Wait(() => native.Affiche && !native.NativeOwnsInput && native.NativeCurrentPanel is null &&
+                    (native.EstAuPremierPlan() || native.PrendreLeFocus()),
+                    "Native-enabled service did not present a Windows fallback for " + sample.Id);
+                var window = GetForegroundWindow();
+                GetWindowThreadProcessId(window,out var owner);
+                if (window==IntPtr.Zero || owner!=Environment.ProcessId || !native.EstAuPremierPlan() ||
+                    !ProbeWindow.GetClientRect(window,out var rect) || rect.Right<=rect.Left || rect.Bottom<=rect.Top)
+                    throw new InvalidDataException("Cannot identify the foreground APIExpose window for " + sample.Id);
+                await Save(sample.Family,sample.Id,sample.Label,"es-native","APIExpose WinForms · repli en mode ES natif",
+                    "Avec le mode ES natif activé, APIExpose présente cet état dans sa fenêtre Windows.");
+                if (GetForegroundWindow()!=window || !native.EstAuPremierPlan() || native.NativeOwnsInput || native.NativeCurrentPanel!=null)
+                    throw new InvalidDataException("Renderer changed during the Windows capture of " + sample.Id);
+                fallbacks.Add(new {sample.Family,sample.Id,side="es-native",nativeEnabled=true,nativeOwnsInput=false,
+                    renderer="APIExpose WinForms",foregroundHwnd=window.ToInt64(),foregroundPid=owner,
+                    clientWidth=rect.Right-rect.Left, clientHeight=rect.Bottom-rect.Top});
+                File.WriteAllText(Path.Combine(root,"fallback-windows.json"),JsonSerializer.Serialize(fallbacks));
+            }
+            finally
+            {
+                native.Fermer();
+                await Wait(() => !native.Affiche && !native.NativeOwnsInput && !native.EstAuPremierPlan(),
+                    "Windows fallback did not release " + sample.Id,28);
+            }
         }
 
         async Task Attempt(string label, Func<Task> work)
@@ -211,10 +253,10 @@ internal static class GalleryCapture
         {
             if (!sample.Native)
             {
-                entries.Add(new(sample.Family,sample.Id,sample.Label,"es-native","APIExpose WinForms",null,
-                    "Cet état utilise la fenêtre APIExpose, y compris avec la présentation native activée."));
+                await Attempt(sample.Id + "/fallback", () => CaptureFallback(sample));
                 continue;
             }
+            if (fallbackOnly) continue;
             await Attempt(sample.Id + "/es-native", async () =>
             {
                 Show(native,sample.Model);
@@ -245,6 +287,18 @@ internal static class GalleryCapture
                 Show(native,rankingCase.Model);
                 await Wait(() => native.NativeCurrentPanel != null,"Missing dock");
                 await Event("game-options-focus", a => a.SequenceEqual(new[] { menu.Sequence.ToString(),"menu" }),12);
+                // The focus event is published before the next physical frame. Wake ES from
+                // low-power rendering without changing the menu selection, then inspect the dock.
+                await Input("down");
+                await Task.Delay(160);
+                await Input("up");
+                var expectedWidth = Size.Width * (native.NativeCurrentPanel?.WidthPercent ?? 50) / 100;
+                await Wait(() =>
+                {
+                    using var header = Region(new Rectangle(0,0,Size.Width,150));
+                    var (blue,red) = HeaderPixels(header,expectedWidth);
+                    return blue>=8 && red<=5 && !native.ANousLaMain;
+                }, "ES dock was not visible while Extended retained focus",14);
                 await Save("extended","menu","Options étendues · focus menu","es-native","EmulationStation");
                 await Input("left");
                 await Event("game-options-focus", a => a.SequenceEqual(new[] { menu.Sequence.ToString(),"panel" }),12);
@@ -276,9 +330,12 @@ internal static class GalleryCapture
             if (failures.Count > 0) throw new InvalidDataException(string.Join("\n",failures));
             return;
         }
-        foreach (var sample in catalog) await Attempt(sample.Id + "/apiexpose", () => CaptureClassic(sample));
-        await Task.Delay(350);
-        await CaptureMessages();
+        if (!fallbackOnly)
+        {
+            foreach (var sample in catalog) await Attempt(sample.Id + "/apiexpose", () => CaptureClassic(sample));
+            await Task.Delay(350);
+            await CaptureMessages();
+        }
 
         await Attempt("results", async () =>
         {
@@ -307,10 +364,10 @@ internal static class GalleryCapture
                 var saved = ((ContenuMultiplayer)adventure.Model) with
                     { CleDeLaCapture="nes-pair-1280", CaptureDeLAventure=cartridge };
                 var sample = new GalleryCase("adventure-capture","adventure","Mes aventures · capture du jeu de validation",saved,false);
-                entries.Add(new(sample.Family,sample.Id,sample.Label,"es-native","APIExpose WinForms",null,
-                    "La présence d’une capture de sauvegarde demande la fenêtre Windows."));
-                await CaptureClassic(sample);
+                await CaptureFallback(sample);
+                if (!fallbackOnly) await CaptureClassic(sample);
             });
+            if (fallbackOnly) return;
             var result = new EcranDeFin("salon-galerie","coop","Résultats","Pair NES","02:42",null,
                 [new(1,"Alex","",null,"A","1420","+12",true,1,"MVP",[]), new(2,"Sam","",null,"B","1400","+8",false,2,"",[])],
                 null,"Partie terminée","Coopération",new("Résumé","Victoire","","Maintenir","Revanche","Quitter"),"a","b")
@@ -339,6 +396,8 @@ internal static class GalleryCapture
             }
         });
 
+        if (fallbacks.Count != catalog.Count(s => !s.Native)+1)
+            failures.Add($"Windows fallback coverage: {fallbacks.Count}/{catalog.Count(s => !s.Native)+1}");
         SaveManifest();
         if (failures.Count > 0) throw new InvalidDataException(string.Join("\n",failures));
     }

@@ -81,6 +81,41 @@ def paired_windows_build():
     sha = os.environ["GITHUB_SHA"]
     repo = os.environ["GITHUB_REPOSITORY"]
     path = ".github/workflows/native-frontend-integration-windows.yml"
+    pinned = os.environ.get("ES_BINARY_RUN", "")
+    if pinned:
+        if not pinned.isdecimal():
+            raise ValueError("Expected a numeric Windows build run")
+        deadline = time.monotonic() + 35 * 60
+        while True:
+            run = json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/actions/runs/{pinned}"],text=True))
+            if (run["path"] != path or run["head_branch"] != os.environ["GITHUB_REF_NAME"]
+                    or run["head_repository"]["full_name"].lower() != repo.lower()):
+                raise ValueError("The pinned run is not a Windows build on the requested fork branch")
+            if run["status"] == "completed":
+                if run["conclusion"] != "success":
+                    raise RuntimeError(f"Pinned build {run['html_url']}: {run['conclusion']}")
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Pinned build did not finish: {run['html_url']}")
+            print("Waiting for pinned build",run["html_url"],run["status"],flush=True)
+            time.sleep(15)
+        built = run["head_sha"]
+        # Compare trees, including external submodule pointers and build flags. Only changes under
+        # tests and unrelated Actions files are allowed to differ from the compiled executable.
+        def binary_inputs(commit):
+            def api(endpoint):
+                return json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/{endpoint}"],text=True))
+            root = api(f"git/commits/{commit}")["tree"]["sha"]
+            tree = {r["path"]:r["sha"] for r in api(f"git/trees/{root}")["tree"]
+                    if r["path"] not in (".github","tests")}
+            tree[path] = api(f"contents/{path}?ref={commit}")["sha"]
+            return tree
+        source, requested = binary_inputs(built), binary_inputs(sha)
+        if source != requested:
+            raise ValueError("Pinned executable has different code, build inputs or binary workflow")
+        record("binary-reuse.json",{"run":run["html_url"],"buildCommit":built,"captureCommit":sha,
+                                  "matchedSourceTrees":source})
+        return pinned,built
     deadline = time.monotonic() + 35 * 60
     last = None
     while time.monotonic() < deadline:
@@ -94,13 +129,13 @@ def paired_windows_build():
             if last == "completed":
                 if run["conclusion"] != "success":
                     raise RuntimeError(f"Build {run['html_url']}: {run['conclusion']}")
-                return str(run["id"])
+                return str(run["id"]),sha
         time.sleep(15)
     raise TimeoutError(f"No successful Windows build at {sha}")
 
 
 def prepare_station(pair, runner):
-    es_run = paired_windows_build()
+    es_run, built = paired_windows_build()
     artifacts = BENCH / "frontend-build"
     pair.get_build("Nelfe80/emulationstation", es_run, "EmulationStation-native-frontend-integration-Windows-x64", artifacts)
     exe = next(artifacts.rglob("emulationstation.exe"))
@@ -117,7 +152,7 @@ def prepare_station(pair, runner):
     if actual_api != os.environ["API_REVISION"]:
         raise ValueError(f"API revision mismatch: {actual_api}")
     record("builds.json", {"esRun": es_run, "esSha256": digest, "launcherRun": os.environ["LAUNCHER_RUN"],
-                           "launcherSha256": launch_digest, "api": actual_api, "esBuildCommit": os.environ["GITHUB_SHA"]})
+                           "launcherSha256": launch_digest, "api": actual_api, "esBuildCommit": built, "captureCommit": os.environ["GITHUB_SHA"]})
     rom = pair.prepare(ROOT, 55481)
     keys = ET.Element("inputList")
     keyboard = ET.SubElement(keys,"inputConfig", type="keyboard", deviceName="Keyboard", deviceGUID="-1")
@@ -253,7 +288,11 @@ def main():
     pair, runner = load_runner()
     rom = prepare_station(pair, runner)
     errors = []
-    stages = (panels,) if os.environ.get("GALLERY_MESSAGES_ONLY") == "1" else (panels, game_overlays, game_bezels)
+    focus = os.environ.get("GALLERY_MESSAGES_ONLY") == "1"
+    fallback = os.environ.get("GALLERY_FALLBACK_ONLY") == "1"
+    if focus and fallback:
+        raise ValueError("Choose either focus_only or fallback_only")
+    stages = (panels,) if focus or fallback else (panels, game_overlays, game_bezels)
     for stage in stages:
         try:
             stage(pair, rom)
