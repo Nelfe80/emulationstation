@@ -19,6 +19,8 @@ jobs:
       - run: |
           g++ -std=c++17 -pthread -Wall -Wextra -Werror -fsanitize=undefined -I es-core/src tests/external_frontend_event_journal.cpp -o /tmp/es-journal-test
           /tmp/es-journal-test
+      - name: Check HTTP UI dispatch and additional-system scan regressions
+        run: python3 tests/external-panel/upstream_safety_guard.py
   windows:
     runs-on: windows-2022
     timeout-minutes: 30

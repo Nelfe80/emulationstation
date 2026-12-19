@@ -134,3 +134,9 @@ Send `PATCH /panel/<id>?instance=<n>` with a complete `{"view": ..., "actions": 
 For the single-Back regression, compile and run [external_panel_back.cpp](../external_panel_back.cpp) with the same compiler and headers as the other standalone panel tests. For the 50-second wait and lease regression on a dedicated X11 fixture, run `python3 tests/external-panel/room_wait_smoke.py` after configuring keyboard mappings and disabling the screensaver/sleep for the fixture. The tests do not contact a multiplayer service.
 
 For a working client and the negative cases, run `python3 tests/external-panel/smoke.py` with a focused ES game list. The [compatibility audit and controller scenarios](side-panel-parity.md) describe the consumer behaviors used to evaluate this interface.
+
+## Upstream safety regressions
+
+`GET /quit?confirm=menu` retains its HTTP response and authorization; opening the confirmation menu is dispatched to the UI thread. On a disposable foreground ES instance, request this route, cancel with Back (do not confirm exit), then verify the selection, navigation and external panel behavior. The source guard checks the dispatch boundary; this manual scenario is a separate runtime check.
+
+Malformed additional `es_systems_*.cfg` files or files lacking `systemList` no longer abort loading other additional files. The navigation smoke fixture includes both invalid cases and valid additional systems; the normal system, collection and game navigation assertions exercise that catalogue. Main `es_systems.cfg` validation is unchanged.

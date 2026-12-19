@@ -84,7 +84,16 @@ def prepare(home, standalone):
             if rom.name == "hidden.demo":
                 ET.SubElement(game, "hidden").text = "true"
         write_xml(roms / "gamelist.xml", gamelist)
+    # Exercise valid additional systems alongside malformed supplemental files.
+    extra = ET.Element("systemList")
+    for entry in list(systems):
+        if entry.findtext("name") != FIRST:
+            systems.remove(entry)
+            extra.append(entry)
     write_xml(config / "es_systems.cfg", systems)
+    (config / "es_systems_00_malformed.cfg").write_text("<systemList><system>", encoding="utf-8")
+    (config / "es_systems_01_wrong_root.cfg").write_text("<invalid/>", encoding="utf-8")
+    write_xml(config / "es_systems_02_navigation.cfg", extra)
     for name, path in ((COLLECTION, home / "roms" / SECOND / "nested" / "twin.demo"),
                        (SECOND_COLLECTION, home / "roms" / FIRST / "twin.demo")):
         (collections / ("custom-" + name + ".cfg")).write_text(path.as_posix() + "\n", encoding="utf-8")
