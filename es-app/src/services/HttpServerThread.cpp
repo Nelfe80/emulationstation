@@ -1270,6 +1270,8 @@ void HttpServerThread::run()
 					Window* w = mWindow;
 					mWindow->postToUiThread([w, file]() {
 						w->cancelScreenSaver();
+						// The HTTP launch did not select the game in the UI: notify selection hooks before launching.
+						Scripting::fireEvent("game-selected", file->getSourceFileData()->getSystem()->getName(), file->getPath(), file->getName());
 						ViewController::get()->launch(file);
 					});
 					return;
