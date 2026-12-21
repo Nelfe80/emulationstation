@@ -15,6 +15,18 @@ class UpstreamSafetyGuard(unittest.TestCase):
         self.assertRegex(match.group(1), r'postToUiThread\s*\(\[win\]\s*\(\)\s*\{\s*GuiMenu::openQuitMenu_static\(win\)')
         self.assertNotIn("openQuitMenu_static(mWindow)", match.group(1))
 
+    def test_legacy_http_launch_notifies_selection_on_ui_thread(self):
+        source = (ROOT / "es-app/src/services/HttpServerThread.cpp").read_text(encoding="utf-8")
+        start = source.index('mHttpServer->Post("/launch",')
+        end = source.index('mHttpServer->Post("/input",', start)
+        route = source[start:end]
+        event = 'Scripting::fireEvent("game-selected", file->getSourceFileData()->getSystem()->getName(), file->getPath(), file->getName());'
+        self.assertEqual(route.count(event), 1)
+        self.assertRegex(route, r'if \(file->getFullPath\(\) == path \|\| file->getPath\(\) == path\)')
+        self.assertRegex(route, r'postToUiThread\(\[w, file\]\(\) \{\s*w->cancelScreenSaver\(\);\s*//[^\n]*\n\s*' + re.escape(event) + r'\s*ViewController::get\(\)->launch\(file\);')
+        caps = (ROOT / "es-app/src/services/HttpApi.cpp").read_text(encoding="utf-8")
+        self.assertRegex(caps, r'writer.Key\("GameSelectedOnLaunch"\); writer.Bool\(true\);\s*if \(Scripting::externalApiEnabled\(\)\)')
+
     def test_invalid_additional_config_does_not_abort_scan(self):
         source = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
         start = source.index("void SystemData::loadAdditionnalConfig(")

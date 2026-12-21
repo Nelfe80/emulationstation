@@ -65,3 +65,7 @@ La recette sur borne Windows doit vérifier les mappings réels, le chemin du c�
 [render]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Replay/Video/ReplayVideoRenderer.cs
 [spectator]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Multiplayer/MultiplayerSpectateur.cs
 [end]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Infrastructure/FinDuJeuDirect.cs
+
+## Backport du signal de sélection pour le lancement HTTP classique
+
+Le changement amont [c0b74d4c](https://github.com/RetroBat-Official/emulationstation/commit/c0b74d4c6964a6b82183c80e4229feb8ed6b47d7) expose la capacité facultative `GameSelectedOnLaunch: true`, y compris quand Extended est désactivé. Pour un `POST /launch` dont le chemin correspond exactement à un jeu, ES émet `game-selected` sur le thread UI, juste avant le lancement ordinaire, avec le système source, le chemin du jeu et son nom. Ce signal actualise notamment les médias de sélection ; il ne signifie pas que le jeu est effectivement démarré, ne déplace pas le curseur et ne change ni les options du lanceur ni le contrat `/launch-session`. Un client compatible ES classique ne doit pas exiger cette capacité. Le test statique vérifie l'ordre de l'événement et la capacité ; une recette Windows reste nécessaire pour contrôler les médias, le lancement et le retour à ES.
