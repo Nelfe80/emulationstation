@@ -27,6 +27,19 @@ class UpstreamSafetyGuard(unittest.TestCase):
         caps = (ROOT / "es-app/src/services/HttpApi.cpp").read_text(encoding="utf-8")
         self.assertRegex(caps, r'writer.Key\("GameSelectedOnLaunch"\); writer.Bool\(true\);\s*if \(Scripting::externalApiEnabled\(\)\)')
 
+    def test_legacy_http_launch_includes_real_group_parent_systems(self):
+        source = (ROOT / "es-app/src/services/HttpServerThread.cpp").read_text(encoding="utf-8")
+        start = source.index('mHttpServer->Post("/launch",')
+        end = source.index('mHttpServer->Post("/input",', start)
+        route = source[start:end]
+        # Real parent systems can be both group and game systems.
+        self.assertRegex(route, r'if \(system->isCollection\(\) \|\| !system->isGameSystem\(\)\)\s*continue;')
+        self.assertNotIn("system->isGroupSystem()", route)
+        self.assertIn("file->getFullPath() == path || file->getPath() == path", route)
+        self.assertRegex(route, r'ViewController::get\(\)->launch\(file\);\s*\}\);\s*return;')
+        systems = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
+        self.assertRegex(systems, r'system->mIsGroupSystem = true;\s*system->mIsGameSystem = false;')
+
     def test_invalid_additional_config_does_not_abort_scan(self):
         source = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
         start = source.index("void SystemData::loadAdditionnalConfig(")
