@@ -111,8 +111,8 @@ Font::Font(int size, const std::string& path, bool menuScaling) : mSize(size), m
 	for (unsigned int i = 0; i < 255; i++)
 		mGlyphCacheArray[i] = NULL;
 
-	// always initialize ASCII characters
-	for(unsigned int i = 32; i < 128; i++)
+	// Initialize printable ASCII only; DEL is a control character.
+	for(unsigned int i = 32; i < 127; i++)
 		getGlyph(i);
 
 	clearFaceCache();
@@ -415,8 +415,8 @@ Font::Glyph* Font::getGlyph(unsigned int id)
 	if (glyphSize.x() > 0 && glyphSize.y() > 0)
 		Renderer::updateTexture(tex->textureId, Renderer::Texture::ALPHA, cursor.x(), cursor.y(), glyphSize.x(), glyphSize.y(), g->bitmap.buffer);
 
-	// update max glyph height - Limit to ascii table. If we don't it can take in the fallback fonts
-	if (glyphSize.y() > mMaxGlyphHeight && id >= 32 && id < 128)
+	// Update max glyph height using printable ASCII only; DEL and fallback glyphs must not inflate line spacing.
+	if (glyphSize.y() > mMaxGlyphHeight && id >= 32 && id < 127)
 		mMaxGlyphHeight = glyphSize.y();
 
 	mGlyphMap[id] = pGlyph;

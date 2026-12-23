@@ -40,6 +40,15 @@ class UpstreamSafetyGuard(unittest.TestCase):
         systems = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
         self.assertRegex(systems, r'system->mIsGroupSystem = true;\s*system->mIsGameSystem = false;')
 
+    def test_font_height_excludes_ascii_del(self):
+        source = (ROOT / "es-core/src/resources/Font.cpp").read_text(encoding="utf-8")
+        constructor = source[source.index("Font::Font("):source.index("Font::~Font(")]
+        self.assertRegex(constructor, r'for\s*\(\s*unsigned int i = 32;\s*i < 127;\s*i\+\+\)\s*getGlyph\(i\);')
+        self.assertNotRegex(constructor, r'i < 128')
+        glyph = source[source.index("Font::Glyph* Font::getGlyph("):]
+        self.assertRegex(glyph, r'if\s*\(glyphSize\.y\(\) > mMaxGlyphHeight && id >= 32 && id < 127\)\s*mMaxGlyphHeight = glyphSize\.y\(\);')
+        self.assertNotIn("id >= 32 && id < 128", glyph)
+
     def test_invalid_additional_config_does_not_abort_scan(self):
         source = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
         start = source.index("void SystemData::loadAdditionnalConfig(")
