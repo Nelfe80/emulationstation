@@ -90,3 +90,9 @@ Recette dynamique à exécuter sur Windows :
 - Thème classique sans groupTemplate : en-tête gridgroup et navigation identiques, Extended activé/désactivé.
 - Thème v7 : template simple, import imbriqué, surcharge d'attributs, template inconnu, import récursif, rechargement et clone de vue ; absence de blocage. Deux conditions ternaires indépendantes dans un texte doivent être résolues.
 - Galerie Carbon des panneaux, modales et notifications à 1280x1024 ; banc APIExpose avec DataPack et lancement/retour, netplay hôte P2/invité P1, solo Nestopia. Le garde statique et la galerie ne certifient pas à eux seuls les nouveaux scénarios de thème ou le parcours dynamique.
+
+## Imports de templates typés
+
+Backport de [#2402](https://github.com/RetroBat-Official/emulationstation/pull/2402), commit 9566ac9681a7bd60073009913ebe22dbd4be7bb1, master 1554c079ca956da8e03870d5ba244e97a6ed76f3 (24 décembre 2026). Un template peut déclarer `type` pour choisir le nom XML du composant importé ; sans attribut, le comportement `container` est conservé. L'attribut de déclaration `type` n'est pas recopié comme propriété du composant. Les surcharges de l'import, les filtres et la protection des imports récursifs restent inchangés. Aucun changement de capacité externe ni du protocole de lancement.
+
+Recette Windows complémentaire : thème v7 avec template sans type, template type="text" avec propriété texte et surcharge à l'import, import typé imbriqué, template inconnu/récursif, rechargement du thème ; vérifier le type et le rendu effectifs ainsi que le focus/navigation. Le garde source ne remplace pas cette recette dynamique. La PR #2401 (initialisation différée de la table pinyin, optimisation indépendante) n'est pas incluse.

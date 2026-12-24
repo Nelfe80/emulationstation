@@ -68,6 +68,16 @@ class UpstreamSafetyGuard(unittest.TestCase):
             self.assertIn(marker, parser)
         self.assertGreaterEqual(parser.count("getChildNodes(root)"), 2)
 
+    def test_typed_template_import_preserves_default_and_override_rules(self):
+        parser = (ROOT / "es-core/src/ThemeData.cpp").read_text(encoding="utf-8")
+        method = parser[parser.index("bool ThemeData::buildImport("):parser.index("void ThemeData::expandNestedImports(")]
+        # A template's type selects the imported XML element; old templates are containers.
+        self.assertIn('container.set_name(source.attribute("type").as_string("container"));', method)
+        self.assertIn('strcmp(attribute.name(), "name") != 0 && strcmp(attribute.name(), "type") != 0', method)
+        self.assertLess(method.index("container.set_name("), method.index("for (pugi::xml_attribute attribute : importNode.attributes())"))
+        self.assertIn('target.set_value(attribute.value());', method)
+        self.assertIn("expandNestedImports(container, importStack);", method)
+
     def test_theme_expressions_resolve_multiple_conditions_with_progress_guard(self):
         source = (ROOT / "es-core/src/utils/MathExpr.cpp").read_text(encoding="utf-8")
         self.assertIn("while (evalxp.find('?') != std::string::npos)", source)
