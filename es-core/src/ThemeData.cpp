@@ -767,6 +767,8 @@ void ThemeData::loadFile(const std::string& system, const std::map<std::string, 
 	
 	mVersion = 0;
 	mViews.clear();
+	mTemplates.clear();
+	mImportedDocs.clear();
 
 	mSystemThemeFolder = system;
 
@@ -1257,6 +1259,131 @@ void ThemeData::parseVariables(const pugi::xml_node& root)
 	}
 }
 
+void ThemeData::parseTemplates(const pugi::xml_node& root)
+{
+	for (pugi::xml_node node = root.child("template"); node; node = node.next_sibling("template"))
+	{
+		if (!parseFilterAttributes(node))
+			continue;
+
+		const std::string name = node.attribute("name").as_string();
+		if (name.empty())
+		{
+			LOG(LogWarning) << "Template missing \"name\" attribute!";
+			continue;
+		}
+
+		auto document = std::make_shared<pugi::xml_document>();
+		document->append_copy(node);
+		mTemplates[name] = document;
+	}
+}
+
+std::vector<pugi::xml_node> ThemeData::getChildNodes(const pugi::xml_node& parent)
+{
+	std::vector<pugi::xml_node> nodes;
+
+	for (pugi::xml_node node = parent.first_child(); node; node = node.next_sibling())
+	{
+		if (strcmp(node.name(), "import") != 0)
+		{
+			nodes.push_back(node);
+			continue;
+		}
+
+		if (!parseFilterAttributes(node))
+			continue;
+
+		auto document = std::make_shared<pugi::xml_document>();
+		pugi::xml_node container = document->append_child("container");
+
+		std::vector<std::string> importStack;
+		if (!buildImport(node, container, importStack))
+			continue;
+
+		mImportedDocs.push_back(document); // Le noeud doit survivre au parsing
+		nodes.push_back(container);
+	}
+
+	return nodes;
+}
+
+bool ThemeData::buildImport(const pugi::xml_node& importNode, pugi::xml_node container, std::vector<std::string>& importStack)
+{
+	const std::string name = resolvePlaceholders(importNode.attribute("template").as_string());
+
+	auto it = mTemplates.find(name);
+	if (it == mTemplates.cend())
+	{
+		LOG(LogWarning) << "Unknown template \"" << name << "\"";
+		return false;
+	}
+
+	if (std::find(importStack.cbegin(), importStack.cend(), name) != importStack.cend())
+	{
+		LOG(LogWarning) << "Recursive import of template \"" << name << "\"";
+		return false;
+	}
+
+	const pugi::xml_node source = it->second->first_child();
+
+	for (pugi::xml_attribute attribute : source.attributes())
+		if (strcmp(attribute.name(), "name") != 0)
+			container.append_attribute(attribute.name()) = attribute.value();
+
+	for (pugi::xml_attribute attribute : importNode.attributes())
+	{
+		if (strcmp(attribute.name(), "template") == 0)
+			continue;
+
+		pugi::xml_attribute target = container.attribute(attribute.name());
+		if (!target)
+			target = container.append_attribute(attribute.name());
+
+		target.set_value(attribute.value());
+	}
+
+	if (!container.attribute("name"))
+		container.append_attribute("name") = name.c_str();
+
+	for (pugi::xml_node child : source.children())
+		container.append_copy(child);
+
+	for (pugi::xml_node child : importNode.children())
+		container.append_copy(child);
+
+	importStack.push_back(name);
+	expandNestedImports(container, importStack);
+	importStack.pop_back();
+
+	return true;
+}
+
+void ThemeData::expandNestedImports(pugi::xml_node parent, std::vector<std::string>& importStack)
+{
+	pugi::xml_node node = parent.first_child();
+	while (node)
+	{
+		pugi::xml_node next = node.next_sibling();
+
+		if (strcmp(node.name(), "import") != 0)
+			expandNestedImports(node, importStack);
+		else
+		{
+			if (parseFilterAttributes(node))
+			{
+				pugi::xml_node container = parent.insert_child_before("container", node);
+				if (!buildImport(node, container, importStack))
+					parent.remove_child(container);
+			}
+
+			parent.remove_child(node);
+		}
+
+		node = next;
+	}
+}
+
 void ThemeData::parseViewElement(const pugi::xml_node& node)
 {
 	if (!node.attribute("name"))
@@ -1479,6 +1606,7 @@ void ThemeData::parseTheme(const pugi::xml_node& root)
 	else
 	{
 		parseSubsetsDefaults(root);
+		parseTemplates(root);
 
 		for (pugi::xml_node node = root.first_child(); node; node = node.next_sibling())
 		{
@@ -1667,7 +1795,7 @@ void ThemeData::parseView(const pugi::xml_node& root, ThemeView& view, bool over
 	if (root.attribute("extraTransitionDirection"))
 		view.extraTransitionDirection = root.attribute("extraTransitionDirection").as_string();
 
-	for (pugi::xml_node node = root.first_child(); node; node = node.next_sibling())
+	for (pugi::xml_node node : getChildNodes(root))
 	{
 		if (!node.attribute("name"))
 		{		
@@ -2020,7 +2148,7 @@ void ThemeData::parseElement(const pugi::xml_node& root, const std::map<std::str
 		processElement(root, element, name, attribute.as_string(), type);
 	}
 
-	for (pugi::xml_node node = root.first_child(); node; node = node.next_sibling())
+	for (pugi::xml_node node : getChildNodes(root))
 	{
 		if (!parseFilterAttributes(node))
 			continue;
@@ -2104,6 +2232,21 @@ void ThemeData::parseElement(const pugi::xml_node& root, const std::map<std::str
 			{
 				// Child properties of shaders are to be added dynamically. They can't be described here as they are used for uniforms arguments, except "path"
 				type = (name == "path") ? PATH : STRING;
+			}
+			else if (name == "groupTemplate" && std::string(root.name()) == "imagegrid")
+			{
+				if (!overwrite && element.properties.find(name) != element.properties.cend())
+					continue;
+
+				element.children.emplace_back("groupTemplate", std::move(ThemeElement()));
+				std::pair<std::string, ThemeElement>& item = element.children.back();
+				item.second.extra = 99;
+
+				auto elemTypeIt = sElementMap.find("control");
+				if (elemTypeIt != sElementMap.cend())
+					parseElement(node, elemTypeIt->second, item.second, view, overwrite);
+
+				continue;
 			}
 			else if (name == "itemTemplate" && sSupportedItemTemplate.find(root.name()) != sSupportedItemTemplate.cend())
 			{
@@ -2766,6 +2909,7 @@ std::shared_ptr<ThemeData> ThemeData::clone(const std::string& viewName)
 	theme->mDefaultView = mDefaultView;
 	theme->mDefaultTransition = mDefaultTransition;
 	theme->mVariables = mVariables;	
+	theme->mTemplates = mTemplates;
 	theme->mSubsets = mSubsets;
 	theme->mColorset = mColorset;
 	theme->mIconset = mIconset;

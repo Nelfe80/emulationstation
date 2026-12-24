@@ -77,3 +77,16 @@ Backport de [#2395](https://github.com/RetroBat-Official/emulationstation/pull/2
 ## Métriques des polices et caractère DEL
 
 Backport adapté de [#2399](https://github.com/RetroBat-Official/emulationstation/commit/f16cd5b77746d2e83a1eb01eb5658e5efdccb00e) : la branche 8.4.1 initialise encore les glyphes ASCII immédiatement. Exclure DEL (U+007F) du préchargement et du calcul de hauteur, même si ce glyphe est demandé ultérieurement, tout en conservant les caractères imprimables U+0020 à U+007E. Aucun changement de capacité, de police négociée, de protocole de lancement ou de comportement métier. Recette Windows : vérifier hauteurs, alignements et absence de rognage des panneaux, modales et notifications Carbon, avec polices menu et classiques. Le garde statique ne remplace pas ce contrôle visuel.
+
+
+## Compatibilité des thèmes Carbon récents : groupes, conditions et composants réutilisables
+
+Révisions amont : [#2397](https://github.com/RetroBat-Official/emulationstation/commit/524720a75f386ce6628a096e55312ec5d0c4826a) (c61a936c, eee2346b) et [#2400](https://github.com/RetroBat-Official/emulationstation/commit/99d3230d7b45bebe0b17f12bb03be3c13975a765) (7f222d39). Le thème Carbon officiel e7bf3db3 utilise désormais groupTemplate et des expressions à plusieurs conditions. Le paquet continuous-master a été actualisé le 24 décembre 2026 ; la distribution stable reste RetroBat 8.4.1.
+
+Backport limité aux en-têtes de grille, à l'évaluateur d'expressions et aux imports de templates. Le groupe expose uniquement name et count au thème ; sans groupTemplate, le rendu gridgroup classique reste utilisé. Les imports de templates sont facultatifs, les templates inconnus/récursifs sont ignorés et leur état est réinitialisé au rechargement. Pas de modification des commandes HTTP, des capacités externes, du focus, des événements, des arguments emulatorLauncher ou des règles métier. Le regroupement des variantes de ROM reste hors de ce backport.
+
+Recette dynamique à exécuter sur Windows :
+- Carbon e7bf3db3, groupgrid : libellés, nombre de systèmes, traductions, navigation système/collection, changement de thème puis retour, pas de régression de sélection ni de focus.
+- Thème classique sans groupTemplate : en-tête gridgroup et navigation identiques, Extended activé/désactivé.
+- Thème v7 : template simple, import imbriqué, surcharge d'attributs, template inconnu, import récursif, rechargement et clone de vue ; absence de blocage. Deux conditions ternaires indépendantes dans un texte doivent être résolues.
+- Galerie Carbon des panneaux, modales et notifications à 1280x1024 ; banc APIExpose avec DataPack et lancement/retour, netplay hôte P2/invité P1, solo Nestopia. Le garde statique et la galerie ne certifient pas à eux seuls les nouveaux scénarios de thème ou le parcours dynamique.

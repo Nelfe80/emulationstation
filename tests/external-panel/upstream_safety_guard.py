@@ -49,6 +49,31 @@ class UpstreamSafetyGuard(unittest.TestCase):
         self.assertRegex(glyph, r'if\s*\(glyphSize\.y\(\) > mMaxGlyphHeight && id >= 32 && id < 127\)\s*mMaxGlyphHeight = glyphSize\.y\(\);')
         self.assertNotIn("id >= 32 && id < 128", glyph)
 
+    def test_carbon_group_templates_keep_classic_headers(self):
+        parser = (ROOT / "es-core/src/ThemeData.cpp").read_text(encoding="utf-8")
+        self.assertIn('name == "groupTemplate" && std::string(root.name()) == "imagegrid"', parser)
+        grid = (ROOT / "es-core/src/components/ImageGridComponent.h").read_text(encoding="utf-8")
+        header = grid[grid.index("void ImageGridComponent<T>::ensureGroupText("):grid.index("Vector2i ImageGridComponent<T>::getVisibleRange(")]
+        self.assertIn("GroupBinding binding(group.label, group.count);", header)
+        self.assertIn("group.component->loadThemedChildren", header)
+        self.assertIn('text->applyTheme(mTheme, mName, "gridgroup"', header)
+        self.assertIn("text->setText(group.label);", header)
+        self.assertEqual(header.count("std::make_shared<TextComponent>(mWindow)"), 1)
+        self.assertNotRegex(grid, r'group\.text\b')
+        self.assertIn("mGroups.clear(); // discard headers created with the previous theme", grid)
+
+    def test_composed_theme_templates_guard_recursive_imports_and_reload(self):
+        parser = (ROOT / "es-core/src/ThemeData.cpp").read_text(encoding="utf-8")
+        for marker in ("mTemplates.clear();", "mImportedDocs.clear();", "parseTemplates(root);", "theme->mTemplates = mTemplates;", "mImportedDocs.push_back(document)", "std::find(importStack.cbegin(), importStack.cend(), name)", "Unknown template", "expandNestedImports(container, importStack);"):
+            self.assertIn(marker, parser)
+        self.assertGreaterEqual(parser.count("getChildNodes(root)"), 2)
+
+    def test_theme_expressions_resolve_multiple_conditions_with_progress_guard(self):
+        source = (ROOT / "es-core/src/utils/MathExpr.cpp").read_text(encoding="utf-8")
+        self.assertIn("while (evalxp.find('?') != std::string::npos)", source)
+        self.assertIn("if (xp == nullptr)", source)
+        self.assertIn("if (evalxp == previous)", source)
+
     def test_invalid_additional_config_does_not_abort_scan(self):
         source = (ROOT / "es-app/src/SystemData.cpp").read_text(encoding="utf-8")
         start = source.index("void SystemData::loadAdditionnalConfig(")
