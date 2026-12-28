@@ -1327,6 +1327,15 @@ void TextListComponent<T>::ensureGroupComponent(TextListGroup& group)
 		text->setColor(mColors[1]);
 		text->setVerticalAlignment(::ALIGN_CENTER);
 
+		auto theme = ThemeData::getMenuTheme();
+		if (theme && theme->Group.visible)
+		{
+			if (theme->Group.font != nullptr)
+				text->setFont(theme->Group.font);
+			if (theme->Group.color != 0)
+				text->setColor(theme->Group.color);
+		}
+
 		if (mThemeData)
 			text->applyTheme(mThemeData, mViewName, "listgroup", ThemeFlags::ALL & ~(ThemeFlags::POSITION | ThemeFlags::SIZE));
 
