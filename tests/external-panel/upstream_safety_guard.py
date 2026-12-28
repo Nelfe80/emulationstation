@@ -96,5 +96,32 @@ class UpstreamSafetyGuard(unittest.TestCase):
             self.assertNotIn("return;", match.group(1))
 
 
+    def test_folder_media_prefers_image_with_thumbnail_fallback(self):
+        source = (ROOT / "es-app/src/views/gamelist/DetailedContainer.cpp").read_text(encoding="utf-8")
+        header = (ROOT / "es-app/src/views/gamelist/DetailedContainer.h").read_text(encoding="utf-8")
+        signature = "createFolderGrid(Vector2f targetSize, const std::vector<std::string>& thumbs)"
+        self.assertIn(signature, source)
+        self.assertIn(signature, header)
+        grid = source[source.index("void DetailedContainer::createFolderGrid("):source.index("void DetailedContainer::updateFolderViewAmbiantProperties(")]
+        self.assertIn("image->setOrigin(0.5f, 0.5f);", grid)
+        method = source[source.index("void DetailedContainer::updateDetailsForFolder("):]
+        self.assertRegex(method, r"if \(!image\.empty\(\)\)\s*\{\s*thumbs\.push_back\(image\);")
+        self.assertRegex(method, r"else if \(!thumbnail\.empty\(\)\)\s*\{\s*thumbs\.push_back\(thumbnail\);")
+        self.assertRegex(method, r"if \(firstGameWithImage == nullptr\)\s*firstGameWithImage = firstGameWithThumbnail;")
+
+    def test_signed_media_round_corners_keep_zero_disabled(self):
+        for name in ("ImageComponent", "VideoVlcComponent"):
+            with self.subTest(component=name):
+                source = (ROOT / ("es-core/src/components/" + name + ".cpp")).read_text(encoding="utf-8")
+                start = source.index("void " + name + "::updateRoundCorners()")
+                body = source[start:]
+                self.assertIn("mRoundCorners == 0 || Renderer::shaderSupportsCornerSize", body)
+                self.assertIn("mTargetIsMin || mRoundCorners < 0", body)
+                self.assertIn("std::abs(mRoundCorners)", body)
+                self.assertIn("Renderer::createRoundRect(x, y, size_x, size_y, radius)", body)
+                self.assertRegex(body, r"if \((?:std::abs\(mRoundCorners\) > 0|mRoundCorners != 0) && mRoundCornerStencil.size\(\) > 0\)")
+                self.assertRegex(body, r"mVertices->cornerRadius = std::abs\(mRoundCorners\) < 1")
+
+
 if __name__ == "__main__":
     unittest.main()

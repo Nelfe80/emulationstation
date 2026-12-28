@@ -150,3 +150,9 @@ Le [test reproductible côté ES](navigation_smoke.py) couvre la sélection, les
 [pilotage]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Infrastructure/EsControllerService.cs#L193-L409
 [invitation]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Multiplayer/MultiplayerPanelService.cs#L1722-L1767
 [route-multi]: https://github.com/Nelfe80/RetroBat-APIExpose/blob/76372edacd6f01f18fe73c569a7d8e271055e622/src/RetroBat.Api/Controllers/MultiplayerController.cs#L73-L81
+
+## Compatibilité des médias de thème (amont #2406 et #2407)
+
+Le port conserve le moteur VLC de RetroBat 8.4.1. Une valeur négative de `roundCorners` applique le rayon absolu au rectangle cible (images et vidéos), tandis que zéro désactive l'arrondi ; les valeurs positives conservent leur sémantique. Les aperçus de dossiers centrent les médias et privilégient l'image du jeu ; en l'absence d'image, le thumbnail reste accepté, y compris pour un dossier ne contenant que des thumbnails. Cela ne change ni les chemins de lancement ni le contrat HTTP/événements/APIExpose.
+
+Recette dynamique : thème classique et thème demandant un rayon négatif, image et vidéo en `maxSize`, rayons zéro et positifs, dossiers mêlant images et thumbnails puis dossiers à thumbnails seuls, navigation manette et restauration du focus après lancement. Le garde source `upstream_safety_guard.py` vérifie les invariants de portage mais ne certifie pas le rendu. Le remplacement de VLC par FFmpeg (#2398) est une évolution distincte, non intégrée dans ce port.
