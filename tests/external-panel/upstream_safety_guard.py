@@ -65,6 +65,25 @@ class UpstreamSafetyGuard(unittest.TestCase):
         self.assertNotRegex(grid, r'group\.text\b')
         self.assertIn("mGroups.clear(); // discard headers created with the previous theme", grid)
 
+    def test_group_headers_use_menu_group_as_fallback(self):
+        # The global group font/color are optional and local styles still win.
+        for filename, start, end, local_style in (
+            ("ImageGridComponent.h", "void ImageGridComponent<T>::ensureGroupText(", "Vector2i ImageGridComponent<T>::getVisibleRange(", '"gridgroup"'),
+            ("TextListComponent.h", "void TextListComponent<T>::ensureGroupComponent(", "int TextListComponent<T>::toSourceIndex(", '"listgroup"'),
+        ):
+            with self.subTest(component=filename):
+                source = (ROOT / "es-core/src/components" / filename).read_text(encoding="utf-8")
+                body = source[source.index(start):source.index(end)]
+                self.assertIn("auto theme = ThemeData::getMenuTheme();", body)
+                self.assertIn("if (theme && theme->Group.visible)", body)
+                self.assertIn("if (theme->Group.font != nullptr)", body)
+                self.assertIn("if (theme->Group.color != 0)", body)
+                self.assertIn("text->setFont(theme->Group.font);", body)
+                self.assertIn("text->setColor(theme->Group.color);", body)
+                self.assertLess(body.index("group.component->loadThemedChildren"), body.index("ThemeData::getMenuTheme()"))
+                self.assertLess(body.index("text->setColor(theme->Group.color);"), body.index(local_style))
+                self.assertLess(body.index("text->setFont(theme->Group.font);"), body.index(local_style))
+
     def test_composed_theme_templates_guard_recursive_imports_and_reload(self):
         parser = (ROOT / "es-core/src/ThemeData.cpp").read_text(encoding="utf-8")
         for marker in ("mTemplates.clear();", "mImportedDocs.clear();", "parseTemplates(root);", "theme->mTemplates = mTemplates;", "mImportedDocs.push_back(document)", "std::find(importStack.cbegin(), importStack.cend(), name)", "Unknown template", "expandNestedImports(container, importStack);"):
