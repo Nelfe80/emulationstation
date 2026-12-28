@@ -1,4 +1,5 @@
 #include "components/ImageComponent.h"
+#include <cmath>
 
 #include "resources/TextureResource.h"
 #include "Log.h"
@@ -597,7 +598,7 @@ void ImageComponent::updateColors()
 
 void ImageComponent::updateRoundCorners()
 {
-	if (mRoundCorners <= 0 || Renderer::shaderSupportsCornerSize(mCustomShader.path))
+	if (mRoundCorners == 0 || Renderer::shaderSupportsCornerSize(mCustomShader.path))
 	{
 		mRoundCornerStencil.clear();
 		return;
@@ -608,7 +609,7 @@ void ImageComponent::updateRoundCorners()
 	float size_x = mSize.x();
 	float size_y = mSize.y();
 	
-	if (mTargetIsMin)
+	if (mTargetIsMin || mRoundCorners < 0)
 	{
 		auto targetSize = mTargetSize - mPadding.xy() - mPadding.zw();
 
@@ -620,7 +621,7 @@ void ImageComponent::updateRoundCorners()
 		size_y = targetSize.y();
 	}
 
-	float radius = mRoundCorners < 1 ? Math::max(size_x, size_y) * mRoundCorners : mRoundCorners;
+	float radius = std::abs(mRoundCorners) < 1 ? Math::max(size_x, size_y) * std::abs(mRoundCorners) : std::abs(mRoundCorners);
 	mRoundCornerStencil = Renderer::createRoundRect(x, y, size_x, size_y, radius);
 }
 
@@ -701,7 +702,7 @@ void ImageComponent::render(const Transform4x4f& parentTrans)
 		mVertices->saturation = mSaturation;
 		mVertices->customShader = !mCustomShaderEnabled || mCustomShader.path.empty() ? nullptr : &mCustomShader;
 
-		if (mRoundCorners > 0 && mRoundCornerStencil.size() > 0)
+		if (std::abs(mRoundCorners) > 0 && mRoundCornerStencil.size() > 0)
 		{
 			Renderer::setStencil(mRoundCornerStencil.data(), mRoundCornerStencil.size());
 			Renderer::drawTriangleStrips(&mVertices[0], 4);
@@ -709,7 +710,7 @@ void ImageComponent::render(const Transform4x4f& parentTrans)
 		}
 		else
 		{
-			mVertices->cornerRadius = mRoundCorners < 1 ? Math::max(mSize.x(), mSize.y()) * mRoundCorners : mRoundCorners;			
+			mVertices->cornerRadius = std::abs(mRoundCorners) < 1 ? Math::max(mSize.x(), mSize.y()) * std::abs(mRoundCorners) : std::abs(mRoundCorners);			
 			Renderer::drawTriangleStrips(&mVertices[0], 4);
 		}
 
